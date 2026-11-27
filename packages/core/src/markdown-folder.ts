@@ -128,7 +128,7 @@ export function previewMarkdownFolder(site:Site,input:string,options:FolderOptio
   const plan=planFolder(site,input,options);const result=importSite(site,plan.exchange,{dryRun:true,mode:plan.mode,revisions:plan.revisions});
   return {review:plan.review,entries:plan.entries,media:plan.attachments.length,bytes:plan.bytes,result};
 }
-export async function importMarkdownFolder(site:Site,input:string,options:FolderOptions){
+export async function importMarkdownFolder(site:Site,input:string,options:FolderOptions,committed?:(result:any)=>void){
   const plan=planFolder(site,input,options);
   if(!options.review||options.review!==plan.review)throw new WeavaError('目录、选项或站点已变化，请重新预检。',409);
   importSite(site,plan.exchange,{dryRun:true,mode:plan.mode,revisions:plan.revisions});
@@ -142,7 +142,9 @@ export async function importMarkdownFolder(site:Site,input:string,options:Folder
     if(digest(importRevisions(site))!==digest(plan.revisions))throw new WeavaError('准备附件期间站点已变化，请重新预检。',409);
     for(const item of prepared)if(!site.store.get('media',item.id))site.store.put('media',item.id,item.value,null,'Markdown 附件');
     const result=importSite(site,plan.exchange,{mode:plan.mode,revisions:plan.revisions});for(const item of prepared)queueMediaOptimization(site,item.id);
-    return {review:plan.review,result,media:prepared.length,entries:plan.entries};
+    const report={review:plan.review,result,media:prepared.length,entries:plan.entries};
+    committed?.(report);
+    return report;
   }).immediate();
 }
 export function importSelectedMarkdown(site:Site,selected:SelectedMarkdown,options:{mode?:'create'|'merge';dryRun?:boolean;markdownReview?:string},committed?:(result:any)=>void){

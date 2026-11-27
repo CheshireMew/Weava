@@ -21,6 +21,7 @@ import { ExtensionTasks } from './extension-tasks.ts';
 import { extensionUsage } from './extension-usage.ts';
 import type { Extension } from './extensions.ts';
 import type { Site } from './site.ts';
+import {readonlyView} from './readonly-view.ts';
 export { extensionManifestSchema, type ExtensionDiagnostic } from './extension-catalog.ts';
 
 export class ExtensionManager {
@@ -87,7 +88,7 @@ export class ExtensionManager {
   }
   async transformHtml(html: string, release: Release, url: URL) {
     for (const extension of this.active) if (extension.transformHtml)
-      html = await extension.transformHtml(html, release, url);
+      html = await extension.transformHtml(html, readonlyView(release) as Release, url);
     return html;
   }
   status() {
@@ -261,6 +262,7 @@ export class ExtensionManager {
     } finally {
       this.site.store.setState('extension-transition', '');
       this.changing = false;
+      if (!this.paused) this.tasks.resume();
     }
   }
   async stop() {

@@ -1,5 +1,6 @@
 /** Only framework-owned labels are translated; authored content is never rewritten. */
 const labels:Record<string,[string,string,string?]>={
+  '请求超时，请稍后重试。':['The request timed out. Please try again.','リクエストがタイムアウトしました。もう一度お試しください。','請求逾時，請稍後重試。'],
   '关于作者':['About the author','著者について','關於作者'],
   '第 {page} 页':['Page {page}','{page} ページ','第 {page} 頁'],
   '私密':['Private','非公開','私密'],'正文目录':['Contents','本文の目次','正文目錄'],

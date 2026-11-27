@@ -12,6 +12,14 @@ export function queryAdminEntries(
   engagement: Pick<Engagement, 'countsFor'>,
   options: Parameters<typeof queryDrafts>[1],
 ) {
+  return site.entryStore.read(() => readAdminEntries(site, analytics, engagement, options));
+}
+function readAdminEntries(
+  site: Site,
+  analytics: Pick<Analytics, 'viewTotals'>,
+  engagement: Pick<Engagement, 'countsFor'>,
+  options: Parameters<typeof queryDrafts>[1],
+) {
   const result = queryDrafts(site, options);
   const publishedIds = new Set(result.items.filter((row) => row.published).map((row) => row.id));
   const entries =
@@ -49,6 +57,9 @@ export function queryAdminEntries(
   };
 }
 export function adminEntry(site: Pick<Site, 'entryStore' | 'terms'>, id: string) {
+  return site.entryStore.read(() => readAdminEntry(site, id));
+}
+function readAdminEntry(site: Pick<Site, 'entryStore' | 'terms'>, id: string) {
   const row = site.entryStore.get(id);
   if (!row) throw new DomainError('内容不存在。', 404);
   const revision = site.entryStore.publishedRevision(id);
@@ -68,8 +79,10 @@ export function entryIdAtPath(site: Pick<Site, 'entryStore' | 'settings'>, input
   return site.entryStore.idAtPath(path);
 }
 export function entryLabel(site: Pick<Site, 'entryStore'>, id: string) {
-  const entry = site.entryStore.get(id)?.value;
-  return { title: entry?.title ?? id, path: entry?.path ?? '' };
+  return site.entryStore.labels([id]).get(id) ?? { title: id, path: '' };
+}
+export function commentEntryLabels(site: Pick<Site, 'entryStore'>, ids: readonly string[]) {
+  return site.entryStore.labels(ids);
 }
 export function commentEntryIds(site: Pick<Site, 'entryStore'>, query = '') {
   return site.entryStore.matchingIds(query);

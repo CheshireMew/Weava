@@ -6,7 +6,7 @@ import {maintenanceReferences} from './maintenance-reference-cache.ts';
 import {mediaFile, mediaIdentity} from './paths.ts';
 import type {Site} from './site.ts';
 
-function deletionPlan(site: Site, id: string) {
+function deletionPlan(site: Site, id: string, references?: Set<string>) {
   const row = site.store.get('media', id);
   if (!row) throw new WeavaError('媒体不存在。', 404);
   const db = site.store.raw;
@@ -17,7 +17,7 @@ function deletionPlan(site: Site, id: string) {
   for (const {path} of family) paths.add(path);
   const shared = db.prepare("SELECT 1 FROM media_family f JOIN records r ON r.scope='media' AND r.id=f.media_id WHERE f.path=? AND f.media_id<>? LIMIT 1");
   const owned = [...paths].filter(path => !shared.get(path, id));
-  const refs = maintenanceReferences(site, true);
+  const refs = references ?? maintenanceReferences(site, true);
   let blocked: string | null = null;
   if (owned.some(path => refs.has(path))) {
     blocked = '这份媒体正在被内容、站点设置或历史版本引用，不能删除。';
@@ -95,12 +95,18 @@ export function recoverMediaDeletions(site: Site) {
 export function deleteMedia(site: Site, id: string, revision: number) {
   recoverMediaDeletions(site);
   const db = site.store.raw, token = uuid(), folder = join(stagingRoot(site), token);
+  // History parsing and cache updates can take seconds. Prepare without owning
+  // the content writer, then reject if another process changed its source.
+  const version = db.pragma('data_version', {simple: true});
+  const references = maintenanceReferences(site, true);
   let staged = false;
   try {
     db.transaction(() => {
+      if (db.pragma('data_version', {simple: true}) !== version)
+        throw new WeavaError('内容或媒体已变化，请重新检查后删除。', 409);
       if (site.store.get('media', id)?.revision !== revision)
         throw new WeavaError('媒体已变化，请重新打开删除窗口。', 409);
-      const {owned, variants, blocked} = deletionPlan(site, id);
+      const {owned, variants, blocked} = deletionPlan(site, id, references);
       if (blocked) throw new WeavaError(blocked, 409);
       const files = owned.flatMap(path => {
         const file = mediaFile(site.root, path);

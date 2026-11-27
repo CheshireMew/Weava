@@ -3,7 +3,8 @@ import { WeavaError, type Block, type Entry, type PublishedEntry, type Release }
 import { escape as e, plain, renderDocument } from './documents.ts';
 import { selectEntries } from './query.ts';
 import { releaseIndex, entryLabels, newestFirst } from './release-index.ts';
-const summaryText = (html: string) => plain(html.replace(/<button\b[^>]*\bdata-copy-code\b[^>]*>.*?<\/button>/gs, ''));
+import {htmlSearchText} from './content-text.ts';
+const summaryText = (html: string) => htmlSearchText(html).replace(/\s+/g,' ').trim();
 
 export function entrySummary(entry: Entry, html?: string, renderPrefix?: (blocks: Block[]) => string) {
   if (entry.description.trim()) return entry.description;
@@ -40,21 +41,41 @@ export function recommendedEntries(entry: Entry, release: Release, limit = 6) {
   if (!take) return [];
   const eligible = (item: PublishedEntry | undefined): item is PublishedEntry => !!item && item.id !== entry.id && item.kind === 'content' && item.visibility !== 'private' && item.indexable;
   const manual = [...new Set(entry.editorial?.relatedIds ?? [])].map(id => index.byId.get(id)).filter(eligible);
-  const chosen = new Set(manual.map(item => item.id)), own = new Set(entryLabels(entry));
+  if(manual.length>=take)return manual.slice(0,take);
+  const chosen = new Set(manual.map(item => item.id)), own = [...new Set(entryLabels(entry))];
   const self = index.byId.get(entry.id);
-  const count = index.recommendable.length - Number(!!self && self.kind === 'content' && self.visibility !== 'private' && self.indexable);
-  const scores = new Map<PublishedEntry, number>();
-  for (const label of own) {
+  const selfEligible=!!self && self.kind === 'content' && self.visibility !== 'private' && self.indexable;
+  const count = index.recommendable.length - Number(selfEligible);
+  const weights=own.map(label=>{
     const matching = index.byLabel.get(label) ?? [];
-    const frequency = matching.length - Number(matching.some(item => item.id === entry.id));
+    const frequency = matching.length - Number(selfEligible&&index.labelsFor(self!).has(label));
     const weight = (label.startsWith('tag:') ? 3 : 1.5) * Math.log(1 + count / (frequency || 1));
-    for (const item of matching) if (item.id !== entry.id && !chosen.has(item.id)) {
-      const repeats = entryLabels(item).filter(value => value === label).length;
-      scores.set(item, (scores.get(item) ?? 0) + weight * repeats);
+    return {label,matching,frequency,weight};
+  });
+  // Readers with the same topics share a small ranked prefix. Keep enough to
+  // exclude their own article and manual choices without ranking the whole site.
+  const key=JSON.stringify([count,weights.map(({label,frequency})=>[label,frequency])]),poolLimit=Math.ceil(take)+1;
+  let pool=index.recommendations.get(key);
+  if(!pool||pool.limit<poolLimit){
+    const scores = new Map<PublishedEntry, number>();
+    for(const {label,matching,weight}of weights)for(const item of matching){
+      const repeats=index.labelsFor(item).get(label)!;
+      scores.set(item,(scores.get(item)??0)+weight*repeats);
     }
+    const positions=index.recommendationPositions;
+    const compare=(a:[PublishedEntry,number],b:[PublishedEntry,number])=>b[1]-a[1]||positions.get(a[0])!-positions.get(b[0])!;
+    let ranked:[PublishedEntry,number][]=[];
+    if(poolLimit>=scores.size/2)ranked=[...scores].sort(compare).slice(0,poolLimit);
+    else for(const candidate of scores){
+      if(ranked.length>=poolLimit&&compare(candidate,ranked[ranked.length-1])>=0)continue;
+      let left=0,right=ranked.length;
+      while(left<right){const middle=(left+right)>>>1;if(compare(candidate,ranked[middle])<0)right=middle;else left=middle+1;}
+      ranked.splice(left,0,candidate);if(ranked.length>poolLimit)ranked.pop();
+    }
+    pool={limit:poolLimit,items:ranked.map(([item])=>item)};
+    index.recommendations.set(key,pool,pool.items.length*16+key.length*2+128);
   }
-  const ranked = [...scores].sort(([a, av], [b, bv]) => bv - av || newestFirst(a, b)).map(([item]) => item);
-  const selected = [...manual, ...ranked].slice(0, take);
+  const selected = [...manual, ...pool.items.filter(item=>eligible(item)&&!chosen.has(item.id))].slice(0, take);
   for (const item of selected) chosen.add(item.id);
   for (const item of index.recommendable) {
     if (selected.length >= take) break;
@@ -68,23 +89,21 @@ export function featuredEntries(entries: PublishedEntry[], order: string[] = [])
 }
 export function documentNavigation(entry: Entry, release: Release) {
   if (!entry.documentation) return null;
-  const items = release.entries.filter((item) => item.documentation?.group === entry.documentation!.group && (entry.visibility === 'private' || item.visibility !== 'private'));
-  const map = new Map(items.map((item) => [item.id, item]));
-  const ordered: PublishedEntry[] = [];
-  const children = (parentId?: string) => items.filter((item) => (map.has(item.documentation?.parentId ?? '') ? item.documentation?.parentId : undefined) === parentId).sort((a, b) => (a.documentation?.order ?? 0) - (b.documentation?.order ?? 0) || a.title.localeCompare(b.title));
-  const walk = (parentId?: string, depth = 0) => { if (depth > items.length) throw new WeavaError('文档导航存在循环。'); for (const item of children(parentId)) { ordered.push(item); walk(item.id, depth + 1); } };
-  walk();
-  const breadcrumbs: PublishedEntry[] = [], seen = new Set<string>([entry.id]); let parent = map.get(entry.documentation.parentId ?? '');
-  while (parent) { if (seen.has(parent.id)) throw new WeavaError('文档导航存在循环。'); seen.add(parent.id); breadcrumbs.unshift(parent); parent = map.get(parent.documentation?.parentId ?? ''); }
-  const index = ordered.findIndex((item) => item.id === entry.id);
-  return { items: ordered, breadcrumbs, previous: index > 0 ? ordered[index - 1] : null, next: index >= 0 ? ordered[index + 1] ?? null : null };
+  const tree=releaseIndex(release).documentation.get(entry.documentation.group,entry.visibility==='private');
+  const breadcrumbs:PublishedEntry[]=[];let parent=tree.byId.get(entry.documentation.parentId??'');
+  while(parent){breadcrumbs.push(parent);parent=tree.byId.get(parent.documentation?.parentId??'');}breadcrumbs.reverse();
+  const index=tree.positions.get(entry.id)??-1;
+  let items:PublishedEntry[]|undefined;
+  return {get items(){return items??=[...tree.items];},set items(value:PublishedEntry[]){items=value;},breadcrumbs,previous:index>0?tree.items[index-1]:null,next:index>=0?tree.items[index+1]??null:null};
 }
 export function validateEditorial(release: Release) {
+  const index=releaseIndex(release);
   for (const entry of release.entries) {
-    for (const id of entry.editorial?.relatedIds ?? []) if (id === entry.id || !release.entries.some((target) => target.id === id && target.kind === 'content' && (entry.visibility === 'private' || target.visibility !== 'private'))) throw new WeavaError('推荐内容不存在、不可公开或引用自身：' + entry.title);
+    for (const id of entry.editorial?.relatedIds ?? []) {const target=index.byId.get(id);if(id===entry.id||!target||target.kind!=='content'||entry.visibility!=='private'&&target.visibility==='private')throw new WeavaError('推荐内容不存在、不可公开或引用自身：'+entry.title);}
     const parentId = entry.documentation?.parentId;
-    if (parentId && !release.entries.some((target) => target.id === parentId && target.documentation?.group === entry.documentation?.group && (entry.visibility === 'private' || target.visibility !== 'private'))) throw new WeavaError('文档上级需要属于同一分组且可访问：' + entry.title);
-    documentNavigation(entry, release);
+    const parent=parentId?index.byId.get(parentId):undefined;
+    if(parentId&&(!parent||parent.documentation?.group!==entry.documentation?.group||entry.visibility!=='private'&&parent.visibility==='private'))throw new WeavaError('文档上级需要属于同一分组且可访问：'+entry.title);
+    if(entry.documentation)index.documentation.get(entry.documentation.group,entry.visibility==='private');
   }
 }
 export function renderBreadcrumbs(entry: Entry, release: Release, ancestors = documentNavigation(entry, release)?.breadcrumbs ?? []) {
@@ -95,7 +114,8 @@ export function renderDocumentNavigation(entry: Entry, release: Release) {
   const t=textFor(release.settings.language);
   const nav = documentNavigation(entry, release); if (!nav) return { before: '', after: '' };
   const link = (item: Entry, rel = '') => `<a href="${e(item.path)}"${rel ? ` rel="${rel}"` : ''}>${e(item.title)}</a>`;
-  const depth = (item: Entry) => { let value = 0, parent = item.documentation?.parentId; while (parent && value < nav.items.length) { const target = nav.items.find((candidate) => candidate.id === parent); if (!target) break; value++; parent = target.documentation?.parentId; } return value; };
+  const depths=releaseIndex(release).documentation.get(entry.documentation!.group,entry.visibility==='private').depths;
+  const depth = (item: Entry) => depths.get(item.id)??0;
   return { before: `${renderBreadcrumbs(entry, release, nav.breadcrumbs)}<nav class="doc-navigation" aria-label="${e(t("文档导航"))}"><strong>${e(entry.documentation!.group)}</strong>${nav.items.map((item) => `<a href="${e(item.path)}" style="--doc-depth:${depth(item)}"${item.id === entry.id ? ' aria-current="page"' : ''}>${e(item.title)}</a>`).join('')}</nav>`, after: `<nav class="doc-pagination" aria-label="${e(t("文档翻页"))}">${nav.previous ? link(nav.previous, 'prev') : '<span></span>'}${nav.next ? link(nav.next, 'next') : ''}</nav>` };
 }
 export function scopedFeed(release: Release, params: URLSearchParams) {

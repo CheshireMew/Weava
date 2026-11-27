@@ -29,7 +29,7 @@ describe('shared runtime and site data contracts',()=>{
  it('requires an explicit operation for an existing older database and keeps read inspection inert',()=>{
   const path=root();let site=new Site(path);legacyStorage(site.store.raw,16);site.close();
   const before=hash(readFileSync(join(path,'weava.sqlite')));
-  expect(inspect(path).schemaVersion).toBe(SCHEMA_VERSION-1);
+  expect(inspect(path).schemaVersion).toBe(16);
   expect(()=>new Site(path)).toThrow(/需要迁移/);
   expect(hash(readFileSync(join(path,'weava.sqlite')))).toBe(before);
   site=new Site(path,{mode:'migrate'});site.close();

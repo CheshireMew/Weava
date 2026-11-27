@@ -1,5 +1,8 @@
 import type { JobHandler } from './job-context.ts';
 import { WeavaError } from '@weava/contracts';
+import type { Job } from '@weava/contracts';
+import type { Site } from './site.ts';
+import { mediaOptimizationStarted, mediaOptimizationFailed, mediaOptimizationCancelled } from './media-job-state.ts';
 const publication: JobHandler = async (context) =>
   (await import('./publication-job.ts')).executePublicationJob(context);
 const media: JobHandler = async (context) =>
@@ -11,7 +14,14 @@ const maintenance: JobHandler = async (context) =>
 const analytics: JobHandler = async (context) =>
   (await import('./analytics-task.ts')).executeAnalyticsJob(context);
 type Lane = 'publication' | 'background' | 'command';
-const operations: Record<string, { lane: Lane; execute: JobHandler }> = {};
+interface JobOperation {
+  lane: Lane;
+  execute: JobHandler;
+  started?: (site: Site, job: Job) => void;
+  failed?: (site: Site, job: Job, error: { message: string }) => void;
+  cancelled?: (site: Site, job: Job) => void;
+}
+const operations: Record<string, JobOperation> = {};
 for (const operation of ['publish', 'withdraw', 'entry-delete'])
   operations[operation] = { lane: 'publication', execute: publication };
 for (const operation of ['schedule-create', 'plan-save'])
@@ -20,6 +30,7 @@ for (const operation of ['media-edit', 'media-variant'])
   operations[operation] = { lane: 'command', execute: media };
 for (const operation of ['media', 'media-optimize'])
   operations[operation] = { lane: 'background', execute: media };
+Object.assign(operations['media-optimize'], { started: mediaOptimizationStarted, failed: mediaOptimizationFailed, cancelled: mediaOptimizationCancelled });
 for (const operation of [
   'preflight-wxr',
   'import-wxr',
@@ -45,6 +56,9 @@ export const jobLane = (operation: string): Lane | 'isolated' =>
   operations[operation]?.lane ?? 'isolated';
 export const operationsInLane = (lane: Lane) =>
   Object.keys(operations).filter((operation) => operations[operation].lane === lane);
+export const jobStarted = (site: Site, job: Job) => operations[job.operation]?.started?.(site, job);
+export const jobFailed = (site: Site, job: Job, error: { message: string }) => operations[job.operation]?.failed?.(site, job, error);
+export const jobCancelled = (site: Site, job: Job) => operations[job.operation]?.cancelled?.(site, job);
 export function jobHandler(operation: string): JobHandler {
   if (operations[operation]) return operations[operation].execute;
   if (operation.startsWith('analytics-')) return analytics;

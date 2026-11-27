@@ -37,13 +37,13 @@ export class JobStore {
   enqueueCommand(operation: string, payload: any, maximum: number) {
     return this.store.raw
       .transaction(() => {
-        let key = 'command:' + digest({ operation, payload });
-        for (;;) {
-          const previous = this.idempotent(key);
-          if (!previous || !['failed', 'cancelled'].includes(previous.status))
-            return this.enqueueManaged(operation, payload, maximum, key);
-          key = 'command-retry:' + previous.id;
-        }
+        // A content match only coalesces work that is still in flight. Finished
+        // commands are independent submissions; durable replay uses an explicit key.
+        const fingerprint = digest(payload);
+        const active = this.activeJobs().find(
+          (job) => job.operation === operation && digest(job.payload) === fingerprint,
+        );
+        return active ?? this.enqueueManaged(operation, payload, maximum);
       })
       .immediate();
   }

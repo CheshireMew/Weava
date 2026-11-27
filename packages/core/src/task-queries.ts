@@ -36,6 +36,8 @@ export async function executeTaskQuery(runtime: TaskRuntime, operation: string, 
     return (await import('./media.ts')).mediaReferences(site, payload.id);
   if (operation === 'media-delete-preview')
     return (await import('./media-deletion.ts')).previewMediaDeletion(site, payload.id);
+  if (operation === 'media-delete')
+    return (await import('./media-deletion.ts')).deleteMedia(site, payload.id, payload.revision);
   if (operation === 'storage-usage') return (await import('./maintenance.ts')).storageUsage(site);
   if (operation === 'archive-plan') {
     const plan = (await import('./history-archive.ts')).planHistoryArchive(site, payload);

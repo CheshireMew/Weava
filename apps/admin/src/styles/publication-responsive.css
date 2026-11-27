@@ -46,6 +46,11 @@
   .publication-title { font-size: 15px; }
   .publication-actions-trigger { margin-right: 10px; }
   .publication-meta { font-size: 12px; }
+  .entry-list.without-selection .publication-row { display: grid; grid-template-columns: minmax(0, 1fr) 40px 40px; padding: 0 10px 8px; }
+  .entry-list.without-selection .publication-open { grid-column: 1 / -1; width: 100%; padding-inline: 4px; }
+  .entry-list.without-selection .publication-visit { grid-column: 2; grid-row: 2; }
+  .entry-list.without-selection .publication-actions-trigger { grid-column: 3; grid-row: 2; margin-right: 0; }
+  .entry-list.without-selection .publication-schedules { grid-column: 1 / -1; padding-inline: 4px; }
   .writing { padding: 32px 22px 48px; }
   .title-input { font-size: 28px; }
   .library-pagination { font-size: 12px; margin-top: 14px; }

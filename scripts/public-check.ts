@@ -8,7 +8,7 @@ const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclud
 })
   .trim()
   .split(/\r?\n/)
-  .filter(Boolean);
+  .filter((file) => file && existsSync(file));
 assert(!files.some((file) => /\.(sqlite|sqlite3|db|mp4|webm|zip|7z)$/i.test(file)));
 const site = 'E:/Code/WeavaSites/crypto-blacknico',
   db = new Database(site + '/weava.sqlite', { readonly: true });

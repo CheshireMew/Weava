@@ -1,10 +1,8 @@
 import { useEffect } from 'react';
-import { api } from './api.ts';
-import type { ContentState, EntryRecord } from './content-models.ts';
+import type { ContentState } from './content-models.ts';
 export function useScheduleUpdates(
   schedules: ContentState['schedules'],
-  currentEntry: () => EntryRecord | null,
-  receiveSchedules: (rows: ContentState['schedules']) => void,
+  refresh: () => Promise<unknown>,
   setError: (message: string) => void,
 ) {
   const dueAt=Math.min(...schedules.filter(row=>['scheduled','running'].includes(row.value.status)).map(row=>Date.parse(row.value.dueAt)));
@@ -15,13 +13,7 @@ export function useScheduleUpdates(
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const entryId = currentEntry()?.id;
-        const schedules = await api(
-          currentEntry()
-            ? `schedules?entryId=${encodeURIComponent(currentEntry()!.id)}`
-            : 'schedules',
-        );
-        if (active && currentEntry()?.id === entryId) receiveSchedules(schedules);
+        await refresh();
       } catch (error: any) {
         if (active) setError(error.message);
       } finally {
@@ -33,5 +25,5 @@ export function useScheduleUpdates(
       active = false;
       clearTimeout(timer);
     };
-  }, [pendingSchedule,dueAt]);
+  }, [pendingSchedule,dueAt,refresh]);
 }

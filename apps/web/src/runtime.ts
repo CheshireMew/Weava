@@ -1,14 +1,20 @@
-import {Site,Analytics,Engagement,atomicJson,now,extension,queueScheduledPublications,JobRunner,TaskResults} from '@weava/core';
+import { Site } from '@weava/core/site';
+import { Analytics } from '@weava/core/analytics';
+import { Engagement } from '@weava/core/engagement';
+import { atomicJson, now } from '@weava/core/runtime';
+import { extension } from '@weava/core/extensions';
+import { queueScheduledPublications } from '@weava/core/publication';
+import { JobRunner, TaskResults } from '@weava/core/operations';
 import {join,resolve} from 'node:path';
 import {existsSync,readFileSync} from 'node:fs';
-import {siteFeatures} from '../../../packages/core/src/site-features.ts';
-import {BusinessStore,websiteContext} from '../../../packages/core/src/site-sdk.ts';
-import {loadSiteRenderer} from '../../../packages/core/src/site-render.ts';
-import {migrateWebsite} from '../../../packages/core/src/site-migrations.ts';
-import {readJobLog} from '../../../packages/core/src/job-logs.ts';
-import {httpRequests} from '../../../packages/core/src/http-lifecycle.ts';
-import {queueAutomaticBackup} from '../../../packages/core/src/backup-management.ts';
-import {recoverMediaDeletions} from '../../../packages/core/src/media-deletion.ts';
+import { siteFeatures } from '@weava/core/site';
+import { BusinessStore, websiteContext } from '@weava/core/site';
+import { loadSiteRenderer } from '@weava/core/site';
+import { migrateWebsite } from '@weava/core/site';
+import { readJobLog } from '@weava/core/operations';
+import { httpRequests } from '@weava/core/http-runtime';
+import { queueAutomaticBackup } from '@weava/core/operations';
+import { recoverMediaDeletions } from '@weava/core/media';
 import type {Release} from '@weava/contracts';
 const root=resolve(process.env.WEAVA_SITE??resolve(process.env.WEAVA_FRAMEWORK??process.cwd(),'../WeavaSites/demo'));
 const runtimeFile=join(root,'runtime.json');
@@ -22,7 +28,7 @@ export const features=siteFeatures(root);
 let actualAnalytics:Analytics|undefined;
 export const analytics=new Proxy({} as Analytics,{get(_target,key){
  if(!features.includes('analytics'))throw new Error('网站没有启用访问统计。');
- actualAnalytics??=new Analytics(root);
+ actualAnalytics??=new Analytics(root,{busyTimeoutMs:0,entryPaths:()=>site.entryStore.paths()});
  const value=(actualAnalytics as any)[key];return typeof value==='function'?value.bind(actualAnalytics):value;
 }});
 export const engagement=new Engagement(site.store.raw,site.engagementSecret());
@@ -40,7 +46,7 @@ export let ready=false;
 const initialization=Promise.all([siteExtension,siteRenderer]).then(async([manager])=>{
  const failed=manager.status().filter(row=>row.enabled&&row.status!=='active');
  if(failed.length)throw new Error(failed.map(r=>r.id+'：'+r.error).join('；'));
- if(features.includes('analytics')){actualAnalytics=new Analytics(root);if(!validating)void actualAnalytics.geo.update(false).catch(()=>{});}
+ if(features.includes('analytics')){actualAnalytics=new Analytics(root,{entryPaths:()=>site.entryStore.paths()});if(!validating)void actualAnalytics.geo.update(false).catch(()=>{});}
  if(features.includes('content')&&!maintenance)await jobs.warmPublication();
  await manager.pause(maintenance);
  if(!maintenance)site.recoverJobs();

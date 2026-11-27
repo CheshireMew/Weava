@@ -36,6 +36,7 @@ export function MediaLibrary({
     groups,
     result,
     loading,
+    error,
     refresh,
     searchTerm,
   } = library;
@@ -121,7 +122,8 @@ export function MediaLibrary({
       {deleting && <MediaDeleteDialog key={deleting.id} row={deleting} onClose={() => setDeleting(null)} onDelete={remove} />}
       {feedback && <p role="status">{feedback}</p>}
       {loading && <LoadingState label="读取媒体列表" />}
-      {!loading && !result.total && (
+      {error && <div className="error" role="alert"><p>未能读取媒体列表。{error}</p><button type="button" onClick={refresh}>重试</button></div>}
+      {!loading && !error && !result.total && (
         <p role="status">
           {query || kind || group
             ? '没有符合条件的媒体。'

@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve, relative } from 'node:path';
 import { API_VERSION } from '../../contracts/src/index.ts';
 import { WeavaError } from '../../contracts/src/errors.ts';
 import { digest } from './identity.ts';
@@ -51,6 +51,9 @@ export function verifyProgram(input: string, options: { managed?: boolean } = {}
   for (const entry of required)
     if (!manifest.files.some((file) => file.path === entry))
       throw new WeavaError('程序缺少入口：' + entry);
+  const files = new Map<string, string>();
+  const key = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path;
+  const fail = (path: string): never => { throw new WeavaError('程序文件集合校验失败：' + path); };
   for (const file of manifest.files) {
     if (
       !file.path ||
@@ -58,9 +61,22 @@ export function verifyProgram(input: string, options: { managed?: boolean } = {}
     )
       throw new WeavaError('程序清单包含非程序文件。');
     const path = inside(root, file.path);
-    if (!existsSync(path) || digest(readFileSync(path)) !== file.hash)
-      throw new WeavaError('程序文件校验失败：' + file.path);
+    if (relative(root, path).replaceAll('\\', '/') !== file.path || files.has(key(file.path)))
+      fail(file.path);
+    files.set(key(file.path), file.hash);
   }
+  function visit(folder: string) {
+    const stat = lstatSync(folder, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) fail(relative(root, folder));
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name), name = relative(root, path).replaceAll('\\', '/');
+      if (entry.isDirectory()) visit(path);
+      else if (!entry.isFile() || !files.has(key(name)) || digest(readFileSync(path)) !== files.get(key(name))) fail(name);
+      else files.delete(key(name));
+    }
+  }
+  for (const folder of ['admin', 'web', 'runtime']) visit(join(root, folder));
+  if (files.size) fail(files.keys().next().value!);
   if (
     !Array.isArray(manifest.dependencyFiles) ||
     !manifest.dependencyFiles.length ||

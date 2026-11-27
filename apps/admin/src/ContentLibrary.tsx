@@ -115,10 +115,11 @@ export function ContentLibrary({ model, showSavedViews = false }: {
         /></Popover>}
       </div>
       <div className="entry-list without-selection" aria-busy={libraryLoading}>
+        {model.libraryError && <div className="panel-state" role="alert"><p>内容列表未能载入。{model.libraryError}</p><button disabled={model.libraryRefreshing} onClick={() => void model.reloadLibrary().catch(() => {})}>重新读取内容</button></div>}
         {libraryLoading && (
           <LoadingState label="读取内容列表" />
         )}
-        {!libraryLoading && !items.length && (
+        {!libraryLoading && !model.libraryError && !items.length && (
           <div className="library-empty" role="status"><p>
             {hasFilters
               ? '没有符合筛选条件的内容。'

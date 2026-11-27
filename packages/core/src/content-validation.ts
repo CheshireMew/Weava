@@ -5,9 +5,12 @@ import {
   effectiveFields,
   contentBlockIssues,
   isReservedContentPath,
+  isNoteType,
+  hasNoteContent,
   WeavaError,
   type Entry,
   type FieldIssue,
+  type ContentType,
 } from '@weava/contracts';
 import type { EntryRepository } from './entry-repository.ts';
 import type { FieldWidget, Block } from '@weava/contracts';
@@ -28,6 +31,12 @@ export interface EntryCheck {
   value?: Entry;
 }
 export type EntryReferences = Entry[] | ReadonlyMap<string, Entry>;
+/** The same readiness rules apply to HTTP checks, direct publication and schedules. */
+export function publicationContentIssues(entry: Entry, definition?: ContentType): FieldIssue[] {
+  if (entry.kind === 'content' && isNoteType(definition))
+    return hasNoteContent(entry.document) ? [] : [{path:'document',message:'先写点内容再发布。',code:'required'}];
+  return entry.title.trim() ? [] : [{path:'title',message:'请填写标题。',code:'required'}];
+}
 export function checkEntry(
   site: EntryValidationSite,
   value: unknown,
@@ -45,8 +54,6 @@ export function checkEntry(
     };
   const input = parsed.data,
     errors: FieldIssue[] = [];
-  if (options.required !== false && !input.title.trim())
-    errors.push({ path: 'title', message: '请填写标题。', code: 'required' });
   const previous = site.entryStore.get(input.id)?.value;
   const run = (path: string, fn: () => void) => {
     try {
@@ -61,6 +68,7 @@ export function checkEntry(
   });
   input.fields = { ...previous?.fields, ...input.fields };
   const definition = site.entryStore.type(input.type)?.value;
+  if (options.required !== false) errors.push(...publicationContentIssues(input, definition));
   if (input.kind === 'content') {
     if (!definition) errors.push({ path: 'type', message: '内容类型不存在。', code: 'type' });
     else {

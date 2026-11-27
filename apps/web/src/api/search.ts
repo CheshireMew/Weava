@@ -1,16 +1,13 @@
 import { WeavaError as DomainError } from '@weava/contracts';
 
-import { siteOpenApi, siteSchema, siteTypes } from '@weava/core';
+import { siteOpenApi, siteSchema, siteTypes } from '@weava/core/operations';
 
 
-import {
-  importSearchData,
-  renderEntryTemplate,
-  searchDataReport,
-} from '@weava/core';
+import { importSearchData, searchDataReport } from '@weava/core/seo';
+import { renderEntryTemplate } from '@weava/core/render';
 import type { AdminHandlers, ApiServices } from './types.ts';
-import { seoInsights } from '../../../../packages/core/src/seo-insights.ts';
-import { previewSeo, internalLinkSuggestions } from '../../../../packages/core/src/seo-editor.ts';
+import { seoInsights } from '@weava/core/seo';
+import { previewSeo, internalLinkSuggestions } from '@weava/core/seo';
 export function searchHandlers(services: Pick<ApiServices, 'site' | 'siteExtension' | 'jobs'>) {
   const { site, siteExtension, jobs } = services;
 

@@ -1,4 +1,5 @@
 import { entrySchema } from '@weava/contracts';
+import {importedPageMetadata} from '../../core/src/imported-seo.ts';
 import { load } from 'cheerio';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -32,6 +33,7 @@ export function importCryptoPublicContent(
       .replace(/<main\b[^>]*>[\s\S]*?<\/main>/i, '<main id="main">__WEAVA_MAIN__</main>');
     const main = $('main').html() ?? '';
     const metadata = seo[path] ?? {};
+    const search=importedPageMetadata(head,input.config.domain);
     const value = entrySchema.parse({
       id,
       kind: isContent ? 'content' : 'page',
@@ -55,7 +57,8 @@ export function importCryptoPublicContent(
           }
         : {},
       status: 'published',
-      indexable: $('meta[name=robots]').attr('content')?.includes('noindex') ? false : true,
+      indexable:search.indexable??true,
+      seo:search.seo,
       createdAt: original?.created_at ?? metadata.published,
       publishedAt:
         original?.published_at ??

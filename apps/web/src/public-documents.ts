@@ -1,8 +1,10 @@
 import type { PublishedEntry, Release } from '@weava/contracts';
 import { systemRoutes } from '@weava/contracts';
-import { escape as e, scopedFeed, sanitize, pageMetadata, type PageMetadata } from '@weava/core';
+import { escape as e, scopedFeed, sanitize } from '@weava/core/render';
+import { pageMetadata, type PageMetadata } from '@weava/core/seo';
 import { load } from 'cheerio';
-import { releaseIndex } from '../../../packages/core/src/release-index.ts';
+import { releaseIndex } from '@weava/core/publication';
+import { publishedHasVideo } from '@weava/core/publication';
 
 /** Older migrated sites still serve robots.txt from their site-owned extension. */
 export async function advertiseCurrentSitemap(response: Response, release: Release | null | undefined): Promise<Response> {
@@ -35,10 +37,12 @@ export function publicDocumentResponse(release: Release, url: URL, metadata?: Ma
       text:load(entry.html??'').text(),fields:entry.fields,
     })),{headers:{'Cache-Control':'no-cache'}});
   if(url.pathname===systemRoutes.videoSitemap) {
-    const nodes=release.entries.filter(entry=>entry.visibility!=='private'&&entry.html?.includes('<video')).flatMap(entry=>{
+    const nodes=release.entries.filter(entry=>entry.visibility!=='private'&&entry.indexable&&publishedHasVideo(entry)).flatMap(entry=>{
       const loc = indexableUrl(entry);
       if (!loc) return [];
-      const $=load(entry.html??'');return $('video[src]').toArray().map(video=>`<url><loc>${e(loc)}</loc><video:video><video:title>${e(entry.title)}</video:title><video:description>${e(entry.description||entry.title)}</video:description><video:thumbnail_loc>${e(new URL($(video).attr('poster')||entry.cover||'/og.png',release.settings.domain).href)}</video:thumbnail_loc><video:content_loc>${e(new URL($(video).attr('src')!,release.settings.domain).href)}</video:content_loc></video:video></url>`);
+      const $=load(entry.html??'');
+      const videos=$('video[src]').toArray().map(video=>`<video:video><video:title>${e(entry.title)}</video:title><video:description>${e(entry.description||entry.title)}</video:description><video:thumbnail_loc>${e(new URL($(video).attr('poster')||entry.cover||'/og.png',release.settings.domain).href)}</video:thumbnail_loc><video:content_loc>${e(new URL($(video).attr('src')!,release.settings.domain).href)}</video:content_loc></video:video>`);
+      return videos.length ? [`<url><loc>${e(loc)}</loc>${videos.join('')}</url>`] : [];
     });
     return new Response('<?xml version="1.0" encoding="utf-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">'+nodes.join('')+'</urlset>',{headers:{'Content-Type':'application/xml'}});
   }

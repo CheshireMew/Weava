@@ -49,10 +49,11 @@ export async function importWordPressWxr(
   xml: WxrInput,
   options: WxrOptions = {},
   progress: (message: string) => void = () => {},
+  committed?: (result: any) => void,
 ) {
   const workspace = new EntryWorkspace(site.root);
   try {
-    return await importWxr(site, xml, options, progress, workspace);
+    return await importWxr(site, xml, options, progress, workspace, undefined, committed);
   } finally {
     workspace.close();
   }

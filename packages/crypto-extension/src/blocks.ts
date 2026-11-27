@@ -1,4 +1,6 @@
 import { load } from 'cheerio';
+import { feedbackTarget } from './feedback.ts';
+import { CRYPTO_VERSION } from './version.ts';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CryptoState } from './state.ts';
@@ -13,6 +15,7 @@ export function cryptoBlocks(state: CryptoState) {
         if (!existsSync(file)) return '<p>股票目录尚未配置。</p>';
         const $ = load(readFileSync(file, 'utf8'), null, false),
           data = stockPublic(state, release);
+        $('#eq-count,#eq-list').attr('data-weava-live', '');
         $('#eq-count').text('共 ' + (data.items?.length ?? 0) + ' 个标的');
         $('#eq-list').html(
           (data.items ?? [])
@@ -130,9 +133,9 @@ export function cryptoBlocks(state: CryptoState) {
               escape(feed.name || feed.id) +
               '</h3><a class="announcement-source" href="' +
               escape(normalize(feed.url, configFor(release))) +
-              '" rel="sponsored noopener" target="_blank">官网 ↗</a></div><p class="announcement-updated" data-feed-status>' +
+              '" rel="sponsored noopener" target="_blank">官网 ↗</a></div><p class="announcement-updated" data-feed-status data-weava-live>' +
               escape(feed.updatedAt || '尚未更新') +
-              '</p><ul class="announcement-list" data-feed-list>' +
+              '</p><ul class="announcement-list" data-feed-list data-weava-live>' +
               (feed.items ?? [])
                 .slice(0, 8)
                 .map(
@@ -160,8 +163,27 @@ export function cryptoBlocks(state: CryptoState) {
         const a = $(el);
         a.attr('href', normalize(a.attr('href')!, config));
       });
-      if ($('video[data-video-key]').length)
+      $('a[href]').each((_i, el) => {
+        const a = $(el), target = feedbackTarget(a.attr('href')!, release.settings.domain);
+        if (target) a.attr('href', target);
+      });
+      // Imported rich text removes form controls. This site-owned feedback widget
+      // restores its plain-text field after sanitization, before attaching behavior.
+      if ($('#copy-feedback').length && !$('#feedback-text').length)
+        $('#copy-feedback').before('<textarea id="feedback-text" rows="6" aria-label="问题记录">页面地址：\n问题位置：\n实际情况：\n参考出处：</textarea>');
+      if ($('video[data-video-key],#feedback-text').length)
         $('body').append('<script src="/crypto-business.js" defer></script>');
+      const assets = new Set(['/crypto-business.js', '/announcements.js', '/equities.js', '/equities.css']);
+      $('script[src],link[href]').each((_i, el) => {
+        const node = $(el), key = node.is('script') ? 'src' : 'href';
+        try {
+          const url = new URL(node.attr(key)!, release.settings.domain);
+          if (url.origin === new URL(release.settings.domain).origin && assets.has(url.pathname)) {
+            url.searchParams.set('v', CRYPTO_VERSION);
+            node.attr(key, url.pathname + url.search);
+          }
+        } catch {}
+      });
       return $.html();
     },
   };

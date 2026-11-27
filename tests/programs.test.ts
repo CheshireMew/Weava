@@ -60,7 +60,7 @@ describe('versioned program upgrade and recovery',()=>{
     writeFileSync(join(site,'program.json'),JSON.stringify({version:2,programId:id,manifestHash,installationRoot:root,selectedAt:new Date().toISOString()}));
     const installation={defaultProgramId:id,programs:{[id]:{root:program,manifestHash}}} as any;
     expect(selectedManaged(installation,site,false).manifest.id).toBe(id);
-    expect(()=>selectedManaged(installation,site)).toThrow(/程序文件校验失败/);
+    expect(()=>selectedManaged(installation,site)).toThrow(/程序文件集合校验失败/);
     writeFileSync(join(program,'program.json'),'{}');expect(()=>selectedManaged(installation,site,false)).toThrow(/发生变化/);
   });
   it('reads managed status without scanning program files and reflects a changed selection immediately',()=>{

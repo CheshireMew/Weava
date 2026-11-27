@@ -17,7 +17,7 @@ export async function renderLegacy(
     c = {
       ...base,
       article: false,
-      main: `<section class="page-heading wrap"><h1>${escape(entry.title)}</h1><p>${escape(entry.description)}</p></section><section class="wrap"><article class="article-body">${entry.kind === 'content' ? renderDocument(entry.document) : renderBlocks(entry.blocks, release, entry)}</article></section>`,
+      main: `<section class="page-heading wrap"><h1>${escape(entry.title)}</h1>${entry.kind === 'page' && entry.description ? `<p>${escape(entry.description)}</p>` : ''}</section><section class="wrap"><article class="article-body">${entry.kind === 'content' ? renderDocument(entry.document) : renderBlocks(entry.blocks, release, entry)}</article></section>`,
     };
   }
   const $ = load('<main>' + c.main + '</main>');
@@ -25,13 +25,13 @@ export async function renderLegacy(
     $('main').html(renderBlocks(entry.blocks, release, entry));
   const publicMap = new Map(release.entries.map((v: any) => [v.path, v]));
   if (c.article) {
+    $('.article-deck,.article-description').remove();
     const target = $('article.article-body').first();
     if (target.length) {
       const body = renderDocument(entry.document);
       target.html(body);
     }
     $('h1').first().text(entry.title);
-    $('.article-deck,.article-description').first().text(entry.description);
   }
   $('a[href^="/"]').each((_i, el) => {
     const a = $(el),

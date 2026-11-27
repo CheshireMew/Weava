@@ -5,6 +5,7 @@ import { walk } from '../../runtime-common/src/files.ts';
 import { digest, now, uuid } from '../../runtime-common/src/identity.ts';
 import { canonicalJson } from '../../runtime-common/src/json.ts';
 import { builtInLayouts } from './layouts.ts';
+import { entryCover } from './entry-cover.ts';
 import { validatePublicationEntries, validatePublicationRelease } from './publication-checks.ts';
 import { RetryablePublicationConflict, type PublicationSite } from './publication-context.ts';
 import { publicationInputsCurrent } from './publication-inputs.ts';
@@ -79,7 +80,7 @@ function buildPublication(site: PublicationSite, options: PublishOptions) {
         title: entry.title,
         path: entry.path,
         url: new URL(entry.path, release.settings.domain).href,
-        cover: entry.cover,
+        cover: entryCover(entry, release.types.find((type) => type.id === entry.type)),
         description: entry.description,
         author: entry.author,
         visibility: entry.visibility,

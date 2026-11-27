@@ -157,13 +157,19 @@ export function checkModuleSource(file: string, source: string, paths: Set<strin
       (file.startsWith('packages/runtime-common/') &&
         !target.startsWith('packages/runtime-common/') &&
         !target.startsWith('packages/contracts/')) ||
-      (file.startsWith('packages/core/') && target.startsWith('apps/')) ||
+      (file.startsWith('packages/core/') &&
+        !['packages/core/','packages/contracts/','packages/runtime-common/'].some(root=>target.startsWith(root))) ||
       (file.startsWith('apps/admin/') &&
         !target.startsWith('apps/admin/') &&
         !target.startsWith('packages/contracts/') &&
         !target.startsWith('packages/runtime-common/'))
     )
       throw new Error('模块依赖方向错误（' + kind + '）：' + file + ' → ' + target);
+    if (
+      file.startsWith('apps/web/') && target.startsWith('packages/core/') &&
+      (!specifier.startsWith('@weava/core/') || !target.startsWith('packages/core/src/api/'))
+    )
+      throw new Error('应用应通过核心公开接口访问业务服务：' + file + ' → ' + specifier);
     if (kind === 'static') targets.push(target);
   }
   return targets;

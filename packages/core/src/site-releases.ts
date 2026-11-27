@@ -21,7 +21,9 @@ import type { Site } from './site.ts';
 import { releaseIndex } from './release-index.ts';
 import {digest} from '../../runtime-common/src/identity.ts';
 import {immutableDigest} from './publication-validation.ts';
-import {publishedHasBlocks} from './release-reader.ts';
+import {publishedHasBlocks,shareReleaseCatalog} from './release-reader.ts';
+import {prepareCatalog,writeCatalog} from './publication-catalog.ts';
+import {readonlyView} from './readonly-view.ts';
 export class SiteReleases {
   private releaseCache = new Map<string, Release>();
   private publicCache = new WeakMap<Release,Release>();
@@ -103,7 +105,9 @@ export class SiteReleases {
       entries: release.entries.filter((e) => e.visibility !== 'private'),
       settings: { ...release.settings, navigation: navigation(release.settings.navigation) },
     };
-    this.publicCache.set(release,visible);return visible;
+    shareReleaseCatalog(release,visible,true);
+    const result=readonlyView(visible) as Release;
+    this.publicCache.set(release,result);return result;
   }
   isPrivateMedia(path: string) {
     return privateMedia(this.site.store.raw, path);
@@ -187,8 +191,14 @@ export class SiteReleases {
     const release = this.site.release(id);
     if (!release) throw new WeavaError('公开版本不存在。', 404);
     this.site.validateReleaseExtensions(release);
+    const raw=this.site.store.raw.prepare('SELECT data FROM releases WHERE id=?').get(id) as {data:string}|undefined;
+    const key=raw?JSON.parse(raw.data).catalogKey:undefined;
+    const stored=key?this.site.store.raw.prepare('SELECT data FROM publication_objects WHERE key=?').get(key) as {data:string}|undefined:undefined;
+    const catalog=stored?prepareCatalog(this.site.store.raw,key,JSON.parse(stored.data)):undefined;
     this.site.store.raw.transaction(() => {
+      if(!this.site.store.raw.prepare('SELECT 1 FROM releases WHERE id=?').get(id))throw new WeavaError('公开版本不存在。',404);
       if(review){const current=this.rollbackToken(id);if(current.baseReleaseId!==review.baseReleaseId||current.review!==review.review)throw new WeavaError('公开版本已变化，请重新检查恢复内容。',409);}
+      writeCatalog(this.site.store.raw,catalog);
       this.site.store.setState('release', id);
     }).immediate();
     return { releaseId: id };

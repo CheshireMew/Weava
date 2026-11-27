@@ -23,4 +23,6 @@ export interface WebsiteContext {
 }
 export declare function getWebsite():WebsiteContext;
 export declare function defineExtension<T>(factory:T):T;
+export interface RemoteMediaOptions {headers?:HeadersInit;contentType?:RegExp;timeoutMs?:number;onError?:(error:unknown)=>Response}
+export declare function remoteMediaResponse(request:Request,load:(headers:Headers,signal:AbortSignal)=>Promise<Response>,options?:RemoteMediaOptions):Promise<Response>;
 

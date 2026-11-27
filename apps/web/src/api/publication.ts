@@ -1,11 +1,8 @@
 import { WeavaError as DomainError } from '@weava/contracts';
-import { cancelSchedule, retrySchedule, schedules } from '@weava/core';
-import {
-  publicationPlanEntry,
-  requireRunnablePlan,
-} from '../../../../packages/core/src/publication-plans.ts';
+import { cancelSchedule, retrySchedule, schedules } from '@weava/core/publication';
+import { publicationPlanEntry, requireRunnablePlan } from '@weava/core/publication';
 
-import { cancelPublicationPlan, publicationPlans } from '@weava/core';
+import { cancelPublicationPlan, publicationPlans } from '@weava/core/publication';
 
 import type { AdminHandlers, ApiServices } from './types.ts';
 export function publicationHandlers(

@@ -91,13 +91,13 @@ export default function SettingsPanel({
   }, [row]);
   const set = (p: Partial<Settings>) =>
     managed.setRecord((record: any) => ({ ...record, value: { ...record.value, ...p } }));
-  const saveState = ['error', 'saving', 'incomplete', 'pending'].flatMap(phase => [managed.autoSave, taxonomy.autoSave, application].filter(state => state?.phase === phase))[0] ?? managed.autoSave;
+  const saveState = ['error', 'offline', 'retrying', 'incomplete', 'saving', 'pending'].flatMap(phase => [managed.autoSave, taxonomy.autoSave, application].filter(state => state?.phase === phase))[0] ?? managed.autoSave;
   return (
     <div className="panel">
       <div className="panel-title">
         <h1>网站设置</h1>
       </div>
-      {['error', 'incomplete'].includes(saveState.phase) && <div className="settings-save-feedback"><AutosaveStatus state={saveState} label="网站设置" /></div>}
+      {['error', 'offline', 'retrying', 'incomplete'].includes(saveState.phase) && <div className="settings-save-feedback"><AutosaveStatus state={saveState} label="网站设置" /></div>}
       <PanelSections label="网站设置分类" segmented initialSection={initialSection} sections={[
         { id: 'site', label: '基本信息', content: <>
         <section className="form-card">

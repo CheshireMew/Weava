@@ -3,6 +3,10 @@ import { inside } from '../../runtime-common/src/paths.ts';
 import type { JobContext } from './job-context.ts';
 export async function executeImportJob({ site, job, content, imports }: JobContext) {
   const { operation, payload, id } = job;
+  const complete = (result: unknown) => {
+    site.store.assertTask();
+    site.updateJob(id, { status: 'complete', message: '导入处理已完成。', result });
+  };
   if (operation === 'import-json')
     return (await import('./json-import.ts')).executeJsonImport(site, id, payload);
   await content();
@@ -12,17 +16,13 @@ export async function executeImportJob({ site, job, content, imports }: JobConte
       return markdown.exportMarkdownFolder(site, payload.path, payload.budgetBytes);
     if (operation === 'markdown-preview')
       return markdown.previewMarkdownFolder(site, payload.path, payload.options);
-    return markdown.importMarkdownFolder(site, payload.path, payload.options);
+    return markdown.importMarkdownFolder(site, payload.path, payload.options, complete);
   }
   const options = {
     ...payload.options,
     dryRun: operation === 'preflight-wxr' || payload.options?.dryRun === true,
   };
   const progress = (message: string) => site.updateJob(id, { message });
-  const complete = (result: unknown) => {
-    site.store.assertTask();
-    site.updateJob(id, { status: 'complete', message: '导入处理已完成。', result });
-  };
   if (payload.sourceId) {
     const source = imports ? await imports() : await import('./import-sources.ts');
     try {
@@ -36,5 +36,6 @@ export async function executeImportJob({ site, job, content, imports }: JobConte
     { file: inside(join(site.root, 'imports'), payload.sourcePath) },
     options,
     progress,
+    complete,
   );
 }

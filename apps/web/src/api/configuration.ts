@@ -1,6 +1,6 @@
-import { layouts, saveLayout } from '@weava/core';
-import { contentTypes } from '../../../../packages/core/src/admin-content.ts';
-import {resolveSiteInfo} from '../../../../packages/core/src/site-info.ts';
+import { layouts, saveLayout } from '@weava/core/render';
+import { contentTypes } from '@weava/core/content';
+import { resolveSiteInfo } from '@weava/core/content';
 
 import type { AdminHandlers, ApiServices } from './types.ts';
 export function configurationHandlers(services: Pick<ApiServices, 'site'>) {

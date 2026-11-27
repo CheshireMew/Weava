@@ -36,7 +36,7 @@ export const updateMediaOptimization = (
   ...args: Parameters<MediaRepository['updateOptimization']>
 ) => site.media.updateOptimization(...args);
 export function mediaReferences(site: Pick<Site, 'media' | 'release'>, id: string) {
-  const { publishedIds, ...usage } = site.media.usage(id);
+  return site.media.withUsage(id, ({ publishedIds, ...usage }) => {
   return {
     ...usage,
     published: publishedIds.size
@@ -45,4 +45,5 @@ export function mediaReferences(site: Pick<Site, 'media' | 'release'>, id: strin
           .map(({ id, title, path }) => ({ id, title, path }))
       : [],
   };
+  });
 }

@@ -3,7 +3,8 @@ import node from '@astrojs/node';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { adminDevelopmentPlugin } from './src/admin-development.ts';
-import '../../packages/core/src/http-lifecycle.ts';
+import '@weava/core/http-runtime';
+import {workspaceAliases} from '../../scripts/workspace-aliases.ts';
 const adapter = node({ mode: 'standalone' });
 const configureAdapter = adapter.hooks['astro:config:done'];
 adapter.hooks['astro:config:done'] = (context) => configureAdapter({
@@ -21,16 +22,7 @@ export default defineConfig({
   vite: {
     plugins: [adminDevelopmentPlugin()],
     resolve: {
-      alias: {
-        '@weava/contracts/api-error': fileURLToPath(new URL('../../packages/contracts/src/api-error.ts', import.meta.url)),
-        '@weava/contracts/session-api': fileURLToPath(new URL('../../packages/contracts/src/session-api.ts', import.meta.url)),
-        '@weava/contracts/api-client': fileURLToPath(new URL('../../packages/contracts/src/api-client.ts', import.meta.url)),
-        '@weava/contracts/api': fileURLToPath(new URL('../../packages/contracts/src/admin-api.ts', import.meta.url)),
-        '@weava/core': fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)),
-        '@weava/contracts': fileURLToPath(
-          new URL('../../packages/contracts/src/index.ts', import.meta.url),
-        ),
-      },
+      alias: workspaceAliases(fileURLToPath(new URL('../..', import.meta.url))),
     },
     ssr: { external: ['better-sqlite3', 'sharp'] },
   },

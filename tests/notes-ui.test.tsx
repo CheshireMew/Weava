@@ -6,6 +6,7 @@ import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {NoteEditor} from '../apps/admin/src/NoteEditor.tsx';
 import {EntryOptionsBar} from '../apps/admin/src/EntryOptionsBar.tsx';
 import {NotesLibrary} from '../apps/admin/src/NotesLibrary.tsx';
+import {ContentLibrary} from '../apps/admin/src/ContentLibrary.tsx';
 import {useContentWorkspace} from '../apps/admin/src/useContentWorkspace.ts';
 import {EditSessionsProvider} from '../apps/admin/src/EditSessions.tsx';
 import {entrySchema} from '../packages/contracts/src/index.ts';
@@ -17,13 +18,48 @@ import {importedDocument} from '../packages/core/src/imported-document.ts';
 vi.mock('../apps/admin/src/Selectors.tsx',()=>({useSelectors:()=>({media:async()=>null})}));
 vi.mock('../apps/admin/src/api.ts',()=>({api:vi.fn(async(path:string)=>path.startsWith('entries/query')?{items:[],total:0,pages:0}:[]),waitJob:vi.fn()}));
 let host:HTMLDivElement,root:Root;
-beforeEach(()=>{localStorage.clear();adminQueries.invalidate(true);(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;host=document.createElement('div');document.body.append(host);root=createRoot(host);});
+beforeEach(()=>{
+ localStorage.clear();adminQueries.invalidate(true);
+ vi.mocked(api).mockReset().mockImplementation(async(path:string):Promise<any>=>path.startsWith('entries/query')?{items:[],total:0,pages:0}:[]);
+ (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;host=document.createElement('div');document.body.append(host);root=createRoot(host);
+});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
 const noteModel=(model:any)=>({...model,author:{name:model.state?.settings.value.name??'',logo:model.state?.siteIcon??model.state?.settings.value.logo??''},recovery:{record:null}});
 const entry=entrySchema.parse({id:'existing-note',kind:'content',type:'wordpress-moment',status:'published',title:'原有笔记',path:'/moments/133.html',document:{version:1,format:'html',source:'<div style="color:white!important"><p>正常正文<a href="https://example.com/">参考链接</a></p><img src="/media/a.png"></div>'}});
 const row={id:entry.id,value:entry,revision:10,updatedAt:'2026-11-05T00:00:00Z'};
+it.each(['content','notes'])('recovers the last %s page after deletion and refreshes the replacement cache',async tab=>{
+ let model:any,total=26;
+ const state=contentWorkspaceFixture({types:[]});
+ vi.mocked(api).mockImplementation(async(path:string):Promise<any>=>{
+  const page=Number(new URLSearchParams(path.split('?')[1]).get('page'));
+  const size=Math.max(0,Math.min(25,total-(page-1)*25));
+  return {items:Array.from({length:size},(_,i)=>({id:'row-'+i,value:{title:total===25?'refreshed':'original'}})),total,pages:Math.ceil(total/25),page,pageSize:25};
+ });
+ function View(){model=useContentLibrary(state,tab,vi.fn());return <p>{model.items[0]?.value.title}</p>;}
+ await act(async()=>root.render(<View/>));
+ await act(async()=>model.setLibraryPage(2));expect(model.items).toHaveLength(1);
+ total=25;await act(async()=>adminQueries.invalidate(false,key=>key.startsWith('entries/query?')));
+ expect(model.libraryPage).toBe(1);expect(model.items).toHaveLength(25);expect(host.textContent).toBe('refreshed');
+ expect(model.libraryLoading).toBe(false);
+});
+it.each(['content','notes'])('shows a retryable %s failure rather than an empty library and recovers on retry',async tab=>{
+ let model:any;
+ const state=contentWorkspaceFixture({types:[]}),error=vi.fn();
+ vi.mocked(api).mockRejectedValueOnce(new Error('暂时无法读取内容')).mockResolvedValue({items:[row],total:1,pages:1,page:1,pageSize:25} as any);
+ function View(){
+  const library=useContentLibrary(state,tab,error);
+  model={...library,state,tab,setError:error,busy:false,record:null,pendingDrafts:[],select:async()=>{},newEntry:async()=>{},refresh:async()=>{},actions:{setError:error}};
+  return tab==='notes'?<NotesLibrary model={model}/>:<ContentLibrary model={model}/>;
+ }
+ await act(async()=>root.render(<View/>));
+ expect(host.querySelector('[role="alert"]')?.textContent).toContain('暂时无法读取内容');
+ expect(host.textContent).not.toContain('还没有文章');expect(host.textContent).not.toContain('随手记点什么吧');
+ await act(async()=>[...host.querySelectorAll('button')].find(button=>button.textContent?.startsWith('重新读取'))!.click());
+ expect(host.querySelector('[role="alert"]')).toBeNull();expect(host.textContent).toContain(entry.title);
+ expect(model.libraryError).toBe('');expect(api).toHaveBeenCalledTimes(2);
+});
 it('uses the actual publication flag for the update button even when the saved working copy is a draft',async()=>{
- const publish=vi.fn(),model:any={record:{...row,published:true,value:{...row.value,status:'draft'}},saving:false,busy:false,author:{name:'作者',logo:''},recovery:{record:null},publish};
+ const publish=vi.fn(async()=>{}),model:any={record:{...row,published:true,value:{...row.value,status:'draft'}},saving:false,busy:false,author:{name:'作者',logo:''},recovery:{record:null},publish};
  await act(async()=>root.render(<NoteEditor model={model}/>));
  expect(host.querySelector('dialog')?.getAttribute('aria-label')).toBe('编辑笔记');
  await act(async()=>[...host.querySelectorAll('button')].find(button=>button.textContent==='更新发布')!.click());expect(publish).toHaveBeenCalledOnce();
@@ -86,7 +122,7 @@ it('opens an empty article without saving it and remembers the chosen author acr
 it('creates the requested article type and preserves the library context instead of silently filtering it',async()=>{
  let workspace:any;const state={types:[{id:'doc',value:{id:'doc',pathPrefix:'/docs/'}},{id:'post',value:{id:'post',pathPrefix:'/posts/'}}]};
  const result={id:'new-post',revision:1,value:entrySchema.parse({id:'new-post',kind:'content',type:'post',title:'新文章',path:'/posts/new/'})};
- vi.mocked(api).mockImplementation(async(path:string):Promise<any>=>path==='entries/create'?result:path.startsWith('entries/query')?{items:[],total:0,pages:0}:[]);
+ vi.mocked(api).mockImplementation(async(path:string):Promise<any>=>path==='entries/create'?result:path.startsWith('entries/query')?{items:[result],total:26,pages:2}:[]);
  function Harness(){workspace=useContentWorkspace({state:contentWorkspaceFixture(state),receiveSchedules:vi.fn(),tab:'content',compact:false,busy:false,setError:vi.fn(),notify:vi.fn(),refresh:vi.fn(async()=>{}),task:vi.fn()});return null;}
  await act(async()=>root.render(<EditSessionsProvider><Harness/></EditSessionsProvider>));
  await act(async()=>{workspace.library.setFilter('原搜索');workspace.library.setStatus('published');workspace.library.setVisibility('private');});

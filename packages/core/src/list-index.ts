@@ -10,7 +10,10 @@ export function listIndexSchema(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS entry_list_updated ON entry_list(updated_at,id);
     CREATE TABLE IF NOT EXISTS published_entry_revisions(release_id TEXT NOT NULL,entry_id TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(release_id,entry_id));
     CREATE TABLE IF NOT EXISTS media_list(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,data TEXT NOT NULL,search TEXT NOT NULL,kind TEXT NOT NULL,archived INTEGER NOT NULL,group_id TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS media_list_filters ON media_list(archived,kind,group_id,created_at DESC,id);`);
+    CREATE INDEX IF NOT EXISTS media_list_filters ON media_list(archived,kind,group_id,created_at DESC,id);
+    CREATE INDEX IF NOT EXISTS media_list_order ON media_list(archived,created_at DESC,id);
+    CREATE INDEX IF NOT EXISTS media_list_kind_order ON media_list(archived,kind,created_at DESC,id);
+    CREATE INDEX IF NOT EXISTS media_list_group_order ON media_list(archived,group_id,created_at DESC,id);`);
 }
 const normalized = (value: string) => value.normalize('NFKC').toLowerCase();
 export function indexListRecord(

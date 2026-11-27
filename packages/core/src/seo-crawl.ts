@@ -1,5 +1,6 @@
 import { load } from 'cheerio';
 import { WeavaError, type Release } from '@weava/contracts';
+import { readBoundedText } from '../../runtime-common/src/http-stream.ts';
 
 export interface AuditResponse { html?: string; status: number; error?: string; url?: string; headers?: Record<string, string> }
 export interface CrawlState {
@@ -7,18 +8,14 @@ export interface CrawlState {
   documents?: { robots?: { status: number; text: string }; sitemaps: Record<string, { status: number; urls: string[]; index: boolean }> };
 }
 const reserved = /^\/(?:api|admin|__preview|__health|_admin|_site|_astro|media|site-assets)(?:\/|$)/;
-async function boundedText(response: Response, maximum = 2_000_000) {
-  if (!response.body) return '';
-  const reader = response.body.getReader(), chunks: Uint8Array[] = []; let bytes = 0;
+export async function fetchAuditPage(url: string | URL, fetcher: typeof fetch = fetch): Promise<AuditResponse> {
+  const response = await fetcher(url, { redirect: 'manual', headers: { 'User-Agent': 'Weava-Site-Audit/1' }, signal: AbortSignal.timeout(8000) });
+  const headers = Object.fromEntries(['content-type', 'x-robots-tag', 'location'].flatMap(name => response.headers.has(name) ? [[name, response.headers.get(name)!]] : []));
   try {
-    for (;;) {
-      const { done, value } = await reader.read(); if (done) break;
-      bytes += value.byteLength;
-      if (bytes > maximum) { await reader.cancel(); throw new Error('响应超过 2 MB 检查预算。'); }
-      chunks.push(value);
-    }
-  } finally { reader.releaseLock(); }
-  return Buffer.concat(chunks).toString('utf8');
+    return { status: response.status, html: await readBoundedText(response, 2_000_000, () => new Error('响应超过 2 MB 检查预算。')), headers };
+  } catch (error) {
+    return { status: response.status, error: error instanceof Error ? error.message : '读取失败。', headers };
+  }
 }
 
 /** Checkpoints contain URLs only; response bodies never accumulate in saved reports. */
@@ -59,17 +56,17 @@ export async function fetchAuditBatch(release: Release, origin: string, options:
       visited.add(path);
       const key = !new URL(path, domain).search && entries.has(path) ? entries.get(path)! : 'url:' + new URL(path, domain).href;
       try {
-        const response = await fetcher(new URL(path, local), { redirect: 'manual', headers: { 'User-Agent': 'Weava-Site-Audit/1' }, signal: AbortSignal.timeout(8000) });
-        const headers = Object.fromEntries(['content-type', 'x-robots-tag', 'location'].flatMap(name => response.headers.has(name) ? [[name, response.headers.get(name)!]] : []));
-        const html = await boundedText(response);
-        responses[key] = { status: response.status, html, headers, url: new URL(path, domain).href };
+        const response = await fetchAuditPage(new URL(path, local), fetcher);
+        responses[key] = { ...response, url: new URL(path, domain).href };
+        if (response.error) return;
+        const html = response.html ?? '', headers = response.headers ?? {}, ok = response.status >= 200 && response.status < 300;
         if (response.status >= 300 && response.status < 400 && headers.location) enqueue(headers.location, new URL(path, domain).href);
         if (path === '/robots.txt') {
           documents.robots = { status: response.status, text: html };
-          if (response.ok) for (const line of html.split(/\r?\n/)) { const map = /^\s*Sitemap:\s*(\S+)/i.exec(line); if (map) enqueue(map[1]); }
+          if (ok) for (const line of html.split(/\r?\n/)) { const map = /^\s*Sitemap:\s*(\S+)/i.exec(line); if (map) enqueue(map[1]); }
           return;
         }
-        if (!response.ok) {
+        if (!ok) {
           if (/sitemap/i.test(path)) documents.sitemaps[path] = { status: response.status, urls: [], index: false };
           return;
         }
@@ -85,4 +82,53 @@ export async function fetchAuditBatch(release: Release, origin: string, options:
     }));
   }
   return { responses, state: { releaseId: release.id, origin: local, pending, visited: [...visited], complete: pending.length === 0, documents } satisfies CrawlState };
+}
+
+/** Compatibility API retains its entry/pagination discovery policy over the shared HTTP reader. */
+export async function fetchAuditResponses(
+  release: Release,
+  origin: string,
+  maxPages = 200,
+  fetcher: typeof fetch = fetch,
+) {
+  const responses: Record<string, AuditResponse> = {};
+  const entries = release.entries
+    .filter((entry) => entry.visibility !== 'private')
+    .slice(0, maxPages);
+  const queue = entries.map((entry) => ({ key: entry.id, url: new URL(entry.path, origin).href })),
+    seen = new Set(queue.map((item) => item.url));
+  const paths = new Set(entries.map((entry) => entry.path));
+  for (let offset = 0; offset < queue.length;) {
+    const batch = queue.slice(offset, offset + 4);
+    offset += batch.length;
+    await Promise.all(
+      batch.map(async (item) => {
+        try {
+          const response = await fetchAuditPage(item.url,fetcher);
+          responses[item.key] = response;
+          const html=response.html;
+          if (!response.error && response.status>=200 && response.status<300 && html)
+            load(html)('a[rel="next"],a[rel="prev"]').each((_i, element) => {
+              const href = element.attribs.href;
+              if (!href) return;
+              const url = new URL(href, item.url);
+              url.hash = '';
+              if (
+                url.origin !== new URL(origin).origin ||
+                !paths.has(url.pathname) ||
+                seen.has(url.href)
+              )
+                return;
+              seen.add(url.href);
+              const key = 'url:' + url.href;
+              if (queue.length < maxPages) queue.push({ key, url: url.href });
+              else responses[key] = { status: 0, error: '分页未读取：达到页面检查预算。' };
+            });
+        } catch {
+          responses[item.key] = { status: 0, error: '读取失败或超时，请检查服务后重试。' };
+        }
+      }),
+    );
+  }
+  return responses;
 }

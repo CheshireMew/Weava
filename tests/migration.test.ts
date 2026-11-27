@@ -2,7 +2,7 @@ import { it, expect, vi } from 'vitest';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Site } from '@weava/core';
-import { migrateCrypto } from '../packages/core/src/migrate.ts';
+import { migrateCrypto } from '../packages/crypto-migration/src/migrate.ts';
 import { convertCryptoSite } from '../packages/crypto-migration/src/convert.ts';
 import { SiteReleases } from '../packages/core/src/site-releases.ts';
 it('reuses imported identities and reports target edits without overwriting them', async () => {

@@ -7,7 +7,7 @@ import { Site, pageMetadata, auditRelease, importSearchData, storeAudit, renderE
 import { validatePagePagination } from '../packages/core/src/public-pagination.ts';
 import { publicDocumentResponse } from '../apps/web/src/public-documents.ts';
 import { publicUrlRedirect } from '../packages/core/src/public-url.ts';
-import { fetchAuditBatch, type CrawlState } from '../packages/core/src/seo-crawl.ts';
+import { fetchAuditBatch, fetchAuditResponses, type CrawlState } from '../packages/core/src/seo-crawl.ts';
 import { PublicResponseCache, conditionalPublicResponse } from '../packages/core/src/public-response-cache.ts';
 import { seoInsights } from '../packages/core/src/seo-insights.ts';
 import { googleRobotRules, robotsBlocks } from '../packages/core/src/seo-robots.ts';
@@ -19,6 +19,23 @@ const release = (entries: ReturnType<typeof article>[], extra: any = {}): Releas
   types: [typeSchema.parse({ id: 'post', label: '文章', fields: [] })], entries, terms: [], ...extra });
 const url = (path: string) => new URL(path, 'https://example.test');
 const sites: Site[] = [];
+
+it('applies the same byte budget and cancels oversized streams through both audit APIs',async()=>{
+  const data=release([article('large')]);let cancelled=0;
+  const fetcher=(async(value:any)=>{
+    if(new URL(String(value)).pathname!=='/large/')return new Response('',{status:404});
+    const bytes=new TextEncoder().encode('汉'.repeat(700000));
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller){controller.enqueue(bytes);},
+      cancel(){cancelled++;},
+    }),{headers:{'Content-Type':'text/html'}});
+  }) as typeof fetch;
+  const legacy=await fetchAuditResponses(data,'https://example.test',3,fetcher);
+  const batch=await fetchAuditBatch(data,'https://example.test',{maxPages:3,fetcher});
+  expect(legacy.large).toMatchObject({status:200,error:'响应超过 2 MB 检查预算。'});
+  expect(batch.responses.large).toEqual({...legacy.large,url:'https://example.test/large/'});
+  expect(cancelled).toBe(2);
+});
 afterEach(() => sites.splice(0).forEach(site => site.close()));
 
 it('shares pagination metadata and bounds across collections, notes, shared lists and newsletter archives', () => {

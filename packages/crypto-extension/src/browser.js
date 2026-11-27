@@ -1,12 +1,23 @@
 (() => {
   if(document.documentElement.dataset.cryptoBusiness)return;
   document.documentElement.dataset.cryptoBusiness='true';
+  const feedback=document.querySelector('#feedback-text');
+  if(feedback){
+    const page=new URLSearchParams(location.hash.slice(1)).get('page');
+    if(page){try{const source=new URL(page,location.origin);if(source.origin===location.origin)feedback.value=feedback.value.replace(/^页面地址：[^\n]*/, '页面地址：'+source.href);}catch{}}
+    document.querySelector('#copy-feedback')?.addEventListener('click',async event=>{
+      const button=event.currentTarget;
+      try{await navigator.clipboard.writeText(feedback.value);button.textContent='已复制';}catch{feedback.focus();feedback.select();button.textContent='请手动复制';}
+    });
+  }
   document.querySelectorAll('[data-crypto-copy]').forEach(button=>button.addEventListener('click',async()=>{
     try{await navigator.clipboard.writeText(button.dataset.cryptoCopy);button.textContent='已复制';}catch{button.textContent='请手动复制';}
   }));
   document.querySelectorAll('video[data-video-key]').forEach(video=>{
     const note=video.closest('figure')?.querySelector('.video-error');let tried=false;
-    const reload=()=>{video.src='/video/'+encodeURIComponent(video.dataset.videoKey)+'?refresh='+Date.now();video.load();video.play().catch(()=>{if(note)note.hidden=false;});};
+    const hideError=()=>{if(note)note.hidden=true;};hideError();
+    video.addEventListener('loadeddata',hideError);video.addEventListener('playing',hideError);
+    const reload=()=>{hideError();video.src='/video/'+encodeURIComponent(video.dataset.videoKey)+'?refresh='+Date.now();video.load();video.play().catch(()=>{if(note&&video.error)note.hidden=false;});};
     video.addEventListener('error',()=>{if(!tried){tried=true;reload();}else if(note)note.hidden=false;});
     note?.querySelector('[data-video-retry]')?.addEventListener('click',reload);
   });

@@ -1,1 +1,1 @@
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 20;

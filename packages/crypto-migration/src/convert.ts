@@ -5,6 +5,7 @@ import { build } from 'esbuild';
 import { Site, extension } from '@weava/core';
 import { convertCryptoLibrary } from './library.ts';
 import { installCryptoSource } from './crypto-source.ts';
+import {repairCryptoLibrary} from './library-repair.ts';
 
 export async function convertCryptoSite(
   sourcePath: string,
@@ -41,6 +42,10 @@ export async function convertCryptoSite(
   const entries = rows('entry'),
     types = rows('type'),
     settings = rows('settings')[0];
+  if(source===target&&settings.theme==='library'&&!entries.some(e=>e.compatibility)){
+    input.close();const current=new Site(target);
+    try{return {target,...await repairCryptoLibrary(current,!!options.dryRun)};}finally{current.close();}
+  }
   const converted = convertCryptoLibrary(entries, settings, types);
   if (options.dryRun) {
     input.close();
@@ -51,10 +56,6 @@ export async function convertCryptoSite(
       pages: converted.entries.filter((e) => e.kind === 'page').length,
       theme: converted.settings.theme,
     };
-  }
-  if (source === target && settings.theme === 'library' && !entries.some((e) => e.compatibility)) {
-    input.close();
-    return { target, unchanged: true };
   }
   mkdirSync(target, { recursive: true });
   const folder = join(target, 'extensions'),

@@ -37,7 +37,7 @@ E:\WeavaRuntime\weava.cmd site create my-library --template resource --theme lib
 
 `packages/crypto-extension` 负责公告、股票目录、邀请链接和临时视频地址，声明业务区块、接口、设置面板及定时任务，不声明主题。部署结果位于站点 `extensions` 中，业务配置、快照和刷新状态属于站点实例。
 
-`packages/crypto-migration` 是来源适配器，原有 core 入口仅保留兼容转发。转换工具将栏目变成查询、课程变成引用、静态说明变成正文区块，保留内容 ID、正文、网址、分类、来源及发布时间。旧版本和历史修订保留。
+`packages/crypto-migration` 是来源适配器，旧兼容转发集中保存在该包的 `compat` 目录，核心不再依赖来源适配器。转换工具将栏目变成查询、课程变成引用、静态说明变成正文区块，保留内容 ID、正文、网址、分类、来源及发布时间。旧版本和历史修订保留。
 
 目标站使用支持资料库主题的程序后，停止站点执行转换：
 
@@ -48,6 +48,8 @@ E:\WeavaRuntime\weava.cmd --site crypto-blacknico migrate library
 E:\WeavaRuntime\weava.cmd site start crypto-blacknico
 ```
 
-保存和公开发布在同一事务中完成。转换前保存数据库及扩展入口；失败会回滚数据事务并恢复扩展入口。已转换站点再次执行返回 `unchanged: true`。程序升级沿用管理器检查和恢复点。
+保存和公开发布在同一事务中完成。转换前保存数据库及扩展入口；失败会回滚数据事务并恢复扩展入口。已转换站点再次执行会从保留的原始修订检查缺失的图标、列数和课程布局属性；`--dry-run` 只返回计划，正式执行跳过未发布编辑，且只发布发生变化的页面。缺少原始修订会列在结果中；无需修复时返回 `unchanged: true`。程序升级沿用管理器检查和恢复点。
+
+已转换站点更新框架和 Crypto 扩展时，显式使用 `site update crypto-blacknico --to 程序编号 --refresh-extension crypto-blacknico`，旧 `--refresh-crypto` 保留为兼容别名。加 `--check` 先演练；实际切换沿用同一套 SEO 比较、恢复点和失败回退。该选项读取候选程序的通用扩展包清单，更新编译入口、`crypto-src` 可编辑源码和配套脚本，保留平台配置、来源快照、运行缓存及站点模板，并在 `extensions/program-packages.json` 记录对应程序及文件校验值。普通程序升级继续保留站点扩展代码；`site status` 分别显示可用扩展更新与本地代码修改。
 
 开发演练可运行 `scripts/convert-crypto-library.ts 来源目录 目标目录 --apply`。运行演练站时设置 `WEAVA_RESOURCE_ROOT` 指向来源以复用媒体；正式站不需要设置。

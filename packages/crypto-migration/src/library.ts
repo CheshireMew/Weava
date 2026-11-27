@@ -1,5 +1,7 @@
 import { load } from 'cheerio';
 import { schemaTypes, type Block, type Entry, type Settings, type ContentType } from '@weava/contracts';
+import { contentIconName } from '../../core/src/content-icons.ts';
+import {importedPageMetadata} from '../../core/src/imported-seo.ts';
 
 /** One-time adapter. The reusable theme has no knowledge of this source site. */
 export function convertCryptoLibrary(entries: Entry[], settings: Settings, types: ContentType[]) {
@@ -14,6 +16,8 @@ export function convertCryptoLibrary(entries: Entry[], settings: Settings, types
   const converted = entries.map(original => {
     if (!original.compatibility?.main) return original;
     const entry = structuredClone(original), $ = load(entry.compatibility!.main, null, false);
+    const search=importedPageMetadata(original.compatibility?.head||'',settings.domain);
+    entry.seo={...search.seo,...entry.seo};
     const head=load(original.compatibility?.head||'');
     const nodes=head('script[type="application/ld+json"]').toArray().flatMap(node=>{try{const value=JSON.parse(head(node).text());return Array.isArray(value)?value:value['@graph']||[value];}catch{return [];}});
     const primary=nodes.find(node=>schemaTypes.includes(node['@type'])&&(!node.url||node.url===settings.domain+entry.path));
@@ -21,16 +25,22 @@ export function convertCryptoLibrary(entries: Entry[], settings: Settings, types
     delete entry.compatibility;
     if (entry.kind === 'content') {if(downloadIds.has(entry.id))entry.tags=[...new Set([...entry.tags,'下载入口'])];return entry;}
     entry.fields.libraryDescription = $('.page-heading>p').length>0;
+    if($('.learning-layout').length)entry.fields.libraryLayout='learning';
     let n = 0;
     const block = (type: string, props: Record<string,any>): Block => ({id:'library-'+(++n),type,props});
     const idsIn = (node: any) => [...new Set($(node).find('a[href]').toArray().map(a=>paths.get($(a).attr('href')!)?.id).filter((id):id is string=>!!id&&entries.find(e=>e.id===id)?.kind==='content'))];
-    const linksIn = (node: any) => $(node).find('a[href]').toArray().map(a=>({url:$(a).attr('href')!,label:$(a).find('h2,h3,strong').first().text()||$(a).text().trim(),description:$(a).find('p').first().text(),icon:$(a).find('.platform-symbol').text()}));
+    const linksIn = (node: any) => $(node).find('a[href]').toArray().map(a=>({url:$(a).attr('href')!,label:$(a).find('h2,h3,strong').first().text()||$(a).text().trim(),description:$(a).find('p').first().text(),icon:$(a).find('.platform-symbol').text()||contentIconName($(a).find('.topic-icon path,.platform-symbol path').first().attr('d')),
+      ...($(a).hasClass('wallet-tile')?{tone:'accent'}:$(a).find('.binance-symbol').length?{tone:'gold'}:$(a).find('.okx-symbol').length?{tone:'dark'}:{})}));
+    const action = (node: any) => {const link=$(node).find('.section-heading .text-link').first();return link.length?{actionUrl:link.attr('href'),actionLabel:link.text().trim()}:{};};
+    const stageNumber = (node: any) => {const number=$(node).find('.stage-header>span').first().clone();number.find('.heading-anchor').remove();return number.text().trim();};
     const collection = (node:any, presentation='cards'): Block => {
       const ids=idsIn(node), items=ids.map(id=>entries.find(e=>e.id===id)!);
       const fields:Record<string,string>={};
       for(const key of ['platform','service','kind']) {const values=[...new Set(items.map(e=>e.fields[key]))];if(values.length===1&&values[0]&&!(key==='kind'&&values[0]==='article'))fields[key]=values[0];}
       const category=[...new Set(items.flatMap(e=>e.categories))];
       return block('collection',{title:$(node).find('h2').first().text(),presentation,limit:Math.min(100,Math.max(3,ids.length)),pagination:false,
+        ...action(node),...($(node).find('.card-grid.four').length?{columns:4}:{}),...($(node).hasClass('featured-section')?{featured:true,ids}:{}),
+        ...($(node).hasClass('learning-stage')?{stageNumber:stageNumber(node)}:{}),
         ...(presentation==='list'?{ids}: {fields,...(category.length===1?{category:category[0]}:{})})});
     };
     const visit = (node:any):Block[] => {
@@ -65,9 +75,9 @@ export function convertCryptoLibrary(entries: Entry[], settings: Settings, types
         }),
       })];
       if(el.hasClass('learning-stage'))return [collection(node,'list')];
-      if(el.find('.topic-grid').length)return [block('link-list',{title:el.find('h2').first().text(),presentation:'topics',items:linksIn(el.find('.topic-grid'))})];
+      if(el.find('.topic-grid').length)return [block('link-list',{title:el.find('h2').first().text(),presentation:'topics',items:linksIn(el.find('.topic-grid')),...action(node)})];
       if(el.find('.card-grid,.article-cards,.featured-grid').length)return [collection(node)];
-      if(el.hasClass('basics-feature')||el.find('.basics-feature').length)return [collection(node,'list')];
+      if(el.hasClass('basics-feature')||el.find('.basics-feature').length){const value=collection(node,'list'),button=el.find('a.button').first(),more=el.find('.chapters-all').first();return [{...value,props:{...value.props,layout:'feature',buttonUrl:button.attr('href'),buttonLabel:button.text().trim(),moreUrl:more.attr('href'),moreLabel:more.text().trim()}}];}
       if(el.find('.catalog-layout,.referral-grid,.learning-stage,.platform-overview').length)return el.children().toArray().flatMap(visit).map(child=>el.hasClass('section')&&el.hasClass('wrap')&&child.type==='richtext'?{...child,props:{...child.props,text:'<section class="section wrap">'+child.props.text+'</section>'}}:child);
       // Editorial prose remains editable content, never a saved page/head/navigation shell.
       el.find('script,style').remove();

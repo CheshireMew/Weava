@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {isNoteType,type ContentType,type Block,type Entry,type PublishedEntry} from '@weava/contracts';
 import { firstDocumentImage } from './document-inspection.ts';
 import {defaultCoverIds} from '../../runtime-common/src/default-covers.ts';
+import {publishedDisplay} from './release-reader.ts';
 
 function firstImage(html: string) {
   if(!/<img\b/i.test(html))return '';
@@ -45,7 +46,7 @@ function firstBodyImage(entry: Entry | PublishedEntry): string {
 }
 
 export function contentCover(entry: Entry | PublishedEntry): string {
-  return entry.cover || firstBodyImage(entry);
+  return entry.cover || publishedDisplay(entry)?.bodyCover || (publishedDisplay(entry)?'':firstBodyImage(entry));
 }
 
 /** Manual cover, first body image, then a stable local photo for imageless articles. */

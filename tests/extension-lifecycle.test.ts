@@ -18,6 +18,30 @@ const core = `export default ({ events }) => ({id:'base',apiVersion:1,version:'1
 const notice = `export default ({events,z}) => ({id:'notice',apiVersion:1,version:'1.0.0',dependencies:[{id:'base',minVersion:'1.1.0'}],blocks:{'notice:banner':(block)=>'<aside>'+block.props.text+'</aside>'},blockDefinitions:{'notice:banner':{label:'公告',fields:[{key:'text',label:'公告正文',control:'textarea',required:true}],schema:z.object({text:z.string().optional()})}},start(){events.push('start:notice')},stop(){events.push('stop:notice')}});`;
 afterEach(async () => { for (const manager of managers.splice(0)) await manager.stop(); for (const site of sites.splice(0)) site.close(); });
 describe('extension declaration and lifecycle', () => {
+  it('starts optional refreshes in the managed task lifecycle after resume without delaying initialization',async()=>{
+    const site=create({refresh:`export default ({events,wait})=>({id:'refresh',apiVersion:1,schedules:[{id:'refresh',intervalMs:300000,runOnStart:true,async run(){events.push('refresh:start');await wait;events.push('refresh:end')}}]});`});
+    let finish!:()=>void;const wait=new Promise<void>(resolve=>finish=resolve),events:string[]=[];
+    const manager=await extension(site,{events,wait},{startPaused:true});managers.push(manager);
+    expect(events).toEqual([]);await manager.initialize();expect(events).toEqual([]);
+    await manager.pause(false);await Promise.resolve();expect(events).toEqual(['refresh:start']);expect(manager.pendingTasks).toBe(1);
+    await manager.pause(true);await manager.pause(false);expect(events).toEqual(['refresh:start']);
+    let stopped=false;const stopping=manager.stop().then(()=>stopped=true);await Promise.resolve();expect(stopped).toBe(false);
+    finish();await stopping;expect(events).toEqual(['refresh:start','refresh:end']);expect(manager.pendingTasks).toBe(0);
+  });
+  it('provides the generic streaming API to an independently loaded extension factory',async()=>{
+    const site=create({documents:`export default ({remoteMediaResponse})=>({id:'documents',apiVersion:1,version:'1.0.0',route:request=>remoteMediaResponse(request,async()=>new Response(new Uint8Array([1,2,3,4]),{status:206,headers:{'Content-Type':'application/pdf','Content-Range':'bytes 0-3/100','Content-Length':'4'}}),{contentType:/^application\\/pdf/})});`});
+    const manager=await open(site,[],'worker',true),result=await manager.route(new Request('https://docs.example/manual',{headers:{Range:'bytes=0-3'}}),null);
+    expect(result!.status).toBe(206);expect(result!.headers.has('location')).toBe(false);expect([...new Uint8Array(await result!.arrayBuffer())]).toEqual([1,2,3,4]);
+  });
+  it('runs an initial refresh once after each successful enable transition',async()=>{
+    const site=create({refresh:`export default ({events})=>({id:'refresh',apiVersion:1,schedules:[{id:'refresh',intervalMs:300000,runOnStart:true,run(){events.push('refresh')}}]});`},{refresh:false});
+    const events:string[]=[],manager=await open(site,events);
+    expect(events).toEqual([]);
+    await manager.setEnabled('refresh',true,null);await Promise.resolve();expect(events).toEqual(['refresh']);
+    await manager.pause(true);await manager.pause(false);expect(events).toEqual(['refresh']);
+    await manager.setEnabled('refresh',false,manager.status()[0].configRevision);
+    await manager.setEnabled('refresh',true,manager.status()[0].configRevision);await Promise.resolve();expect(events).toEqual(['refresh','refresh']);
+  });
   it('keeps schedules behind the site activation barrier',async()=>{
     const site=create({base:`export default({events})=>({id:'base',apiVersion:1,start(){events.push('start')},schedules:[{id:'tick',intervalMs:1000,async run(){events.push('tick')}}]});`}),events:string[]=[];
     const manager=await extension(site,{events},{startPaused:true});managers.push(manager);

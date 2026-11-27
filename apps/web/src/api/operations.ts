@@ -1,18 +1,15 @@
 import { WeavaError as DomainError } from '@weava/contracts';
-import { adminState } from '../../../../packages/core/src/admin-state.ts';
+import { adminState } from '@weava/core/operations';
 
-import { readJobLog } from '@weava/core';
+import { readJobLog } from '@weava/core/operations';
 
-import { historyArchives } from '@weava/core';
-import {storageOverview} from '../../../../packages/core/src/maintenance.ts';
+import { historyArchives } from '@weava/core/operations';
+import { storageOverview } from '@weava/core/operations';
 import { join } from 'node:path';
 
-import {
-  cleanupTemporaryFiles,
-  previewTemporaryCleanup,
-} from '../../../../packages/core/src/temporary-files.ts';
+import { cleanupTemporaryFiles, previewTemporaryCleanup } from '@weava/core/operations';
 import type { AdminHandlers, ApiServices } from './types.ts';
-import {backupPolicy,saveBackupPolicy,backupInventory} from '../../../../packages/core/src/backup-management.ts';
+import { backupPolicy, saveBackupPolicy, backupInventory } from '@weava/core/operations';
 
 export function operationsHandlers(services: Pick<ApiServices, 'site' | 'siteExtension' | 'jobs'>) {
   const { site, siteExtension, jobs } = services;

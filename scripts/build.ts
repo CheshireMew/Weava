@@ -1,3 +1,4 @@
+import {workspaceAliases} from './workspace-aliases.ts';
 import { build as viteBuild } from 'vite';
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
@@ -5,6 +6,8 @@ import { resolve, join } from 'node:path';
 import { existsSync, mkdirSync, renameSync, writeFileSync, readFileSync, copyFileSync, cpSync } from 'node:fs';
 import { inside, uuid } from '../packages/core/src/storage.ts';
 import { extensionManifestSchema } from '../packages/core/src/extension-manager.ts';
+import {cryptoProgramPackage,copyCryptoSource} from '../packages/crypto-extension/program-package.ts';
+import {extensionPackagesPath} from '../packages/runtime-common/src/extension-packages.ts';
 import { writeProgramManifest, verifyProgram, selectDefaultProgram } from '../packages/core/src/programs.ts';
 const root = resolve(import.meta.dirname, '..');
 const selectDefault = !process.env.WEAVA_BUILD_OUTPUT;
@@ -34,14 +37,7 @@ const shared = {
   format: 'esm' as const,
   packages: 'external' as const,
   target: 'node24',
-  alias: {
-    '@weava/contracts/api-error': join(root, 'packages/contracts/src/api-error.ts'),
-    '@weava/contracts/session-api': join(root, 'packages/contracts/src/session-api.ts'),
-    '@weava/contracts/api-client': join(root, 'packages/contracts/src/api-client.ts'),
-    '@weava/contracts/api': join(root, 'packages/contracts/src/admin-api.ts'),
-    '@weava/core': join(root, 'packages/core/src/index.ts'),
-    '@weava/contracts': join(root, 'packages/contracts/src/index.ts'),
-  },
+  alias: workspaceAliases(root),
 };
 await build({
   ...shared,
@@ -58,7 +54,8 @@ await build({...shared,entryPoints:[join(root,'packages/core/src/program-check.t
 await build({...shared,entryPoints:[join(root,'packages/core/src/site-maintenance.ts')],outfile:join(runtimeOutput,'site-maintenance.mjs')});
 await build({...shared,entryPoints:[join(root,'packages/core/src/site-public.ts')],outfile:join(runtimeOutput,'site-public.mjs')});
 await build({...shared,packages:undefined,banner:{js:'import {createRequire as _cryptoRequire} from "node:module";const require=_cryptoRequire(import.meta.url);'},entryPoints:[join(root,'packages/crypto-extension/src/index.ts')],outfile:join(runtimeOutput,'crypto-extension.mjs')});
-cpSync(join(root,'packages/crypto-extension/src'),join(runtimeOutput,'crypto-assets'),{recursive:true});
+copyCryptoSource(join(root,'packages/crypto-extension/src'),join(runtimeOutput,'crypto-assets'));
+writeFileSync(join(output,extensionPackagesPath),JSON.stringify({version:1,packages:[cryptoProgramPackage(output)]}));
 await build({...shared,entryPoints:[join(root,'packages/site-runtime/src/build.ts')],outfile:join(runtimeOutput,'site-build.mjs')});
 await build({...shared,entryPoints:[join(root,'packages/site-runtime/src/entry.ts')],outfile:join(runtimeOutput,'site-entry.mjs')});
 await build({...shared,packages:undefined,banner:{js:'import {createRequire as _managerRequire} from "node:module";const require=_managerRequire(import.meta.url);'},entryPoints:[join(root,'packages/manager/src/index.ts')],outfile:join(runtimeOutput,'manager.mjs')});

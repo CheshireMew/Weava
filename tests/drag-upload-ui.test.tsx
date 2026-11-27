@@ -98,6 +98,15 @@ it.each(['drop','paste','items'].flatMap(method=>[false,true].map(compact=>({met
   const children = [...editor.children]; expect(children[0].textContent).toBe('左边'); expect(children.at(-1)!.textContent).toBe('右边');
   expect(JSON.stringify(change.mock.calls.at(-1)![0])).toContain('/media/two.png'); expect(uploadFile).toHaveBeenCalledTimes(2);
 });
+it('lets configured upload validation handle an image larger than the old 32 MB default',async()=>{
+ const large=file('large.png');Object.defineProperty(large,'size',{value:33*1024*1024});
+ await act(async()=>root.render(<Editor value={{version:1,format:'markdown',source:'正文'}} onChange={vi.fn()} onMedia={async()=>null} onError={vi.fn()}/>));
+ const editor=host.querySelector('[aria-label="正文编辑器"]')!;
+ await act(async()=>drag(editor,[large]));
+ expect(uploadFile).toHaveBeenCalledWith(large,expect.any(Function));
+ expect(editor.querySelector('img')?.getAttribute('src')).toBe('/media/large.png');
+ expect(document.querySelector('.file-upload-error')).toBeNull();
+});
 it.each(['drop','paste'].flatMap(method=>[false,true].flatMap(compact=>[
   {source:'',offset:0},{source:'正文',offset:0},{source:'正文',offset:1},{source:'正文',offset:2},
 ].map(position=>({method,compact,...position})))))('keeps a valid selection after $method at offset $offset in "$source" (compact=$compact)',async({method,compact,source,offset})=>{
@@ -160,10 +169,10 @@ it('keeps failed files available for retry and blocks unsupported files from ope
   vi.mocked(uploadFile).mockRejectedValueOnce(new Error('网络中断'));
   await act(async () => root.render(<Editor value={{ version: 1, format: 'markdown', source: '正文' }} onChange={vi.fn()} onMedia={async () => null} onError={vi.fn()} />));
   const editor = host.querySelector('[aria-label="正文编辑器"]')!;
-  await act(async () => drag(editor, [file()])); expect(host.querySelector('[role="alert"]')!.textContent).toContain('网络中断');
-  await act(async () => host.querySelector<HTMLButtonElement>('.file-upload-error button')!.click()); expect(editor.querySelector('img')?.getAttribute('src')).toBe('/media/photo.png'); expect(host.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => drag(editor, [file()])); expect(document.querySelector('.file-upload-error[role="alert"]')!.textContent).toContain('网络中断');
+  await act(async () => document.querySelector<HTMLButtonElement>('.file-upload-error button')!.click()); expect(editor.querySelector('img')?.getAttribute('src')).toBe('/media/photo.png'); expect(document.querySelector('.file-upload-error[role="alert"]')).toBeNull();
   vi.mocked(uploadFile).mockClear(); await act(async () => expect(drag(editor, [file('wrong.exe')]).defaultPrevented).toBe(true)); expect(uploadFile).not.toHaveBeenCalled();
-  expect([...host.querySelectorAll<HTMLButtonElement>('.file-upload-error button')].every(button=>!button.disabled)).toBe(true);
+  const controls=[...document.querySelectorAll<HTMLButtonElement>('.file-upload-error button')];expect(controls).toHaveLength(2);expect(controls.every(button=>!button.disabled)).toBe(true);
 });
 it.each(['editor','library'])('automatically resumes failed %s uploads when connectivity returns', async surface => {
   const online=vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
@@ -173,7 +182,7 @@ it.each(['editor','library'])('automatically resumes failed %s uploads when conn
     : <MediaManager onError={vi.fn()} onOpen={vi.fn()}/>}</EditSessionsProvider>));
   const target=host.querySelector(surface==='editor'?'[aria-label="正文编辑器"]':'.media-panel')!;
   await act(async()=>paste(target,[file('offline.png')]));
-  expect(uploadFile).toHaveBeenCalledTimes(1); expect(host.textContent).toContain('连接中断');
+  expect(uploadFile).toHaveBeenCalledTimes(1); expect(document.body.textContent).toContain('连接中断');
   online.mockReturnValue(true); await act(async()=>window.dispatchEvent(new Event('online')));
   expect(uploadFile).toHaveBeenCalledTimes(2);
   if(surface==='editor')expect(target.querySelector('img')?.getAttribute('src')).toBe('/media/offline.png');
@@ -199,7 +208,7 @@ it.each(['drop','paste'])('pauses a %s batch after failure so retry retains the 
   const editor = host.querySelector('[aria-label="正文编辑器"]')!;
   await act(async () => transfer(editor, [file('one.png'), file('two.png'), file('three.png')], method));
   expect(uploadFile).toHaveBeenCalledTimes(2); expect([...editor.querySelectorAll('img[src]')].map(img => img.getAttribute('src'))).toEqual(['/media/one.png']);
-  await act(async () => host.querySelector<HTMLButtonElement>('.file-upload-error button')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.file-upload-error button')!.click());
   expect([...editor.querySelectorAll('img[src]')].map(img => img.getAttribute('src'))).toEqual(['/media/one.png', '/media/two.png', '/media/three.png']);
 });
 it('keeps save and navigation blocked after upload failure until retry or an explicit choice to omit the files', async () => {
@@ -210,7 +219,7 @@ it('keeps save and navigation blocked after upload failure until retry or an exp
   await act(async () => drag(host.querySelector('[aria-label="正文编辑器"]')!, [file()]));
   await expect(manager.prepare()).rejects.toThrow('尚未上传'); await expect(manager.flush()).rejects.toThrow('尚未上传');
   expect([...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-label') === '切换为 Markdown')!.disabled).toBe(true);
-  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.file-upload-error button')].find(button => button.textContent === '不插入这些文件')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.file-upload-error button')].find(button => button.textContent === '不插入这些文件')!.click());
   await expect(manager.prepare()).resolves.toBeUndefined(); await expect(manager.flush()).resolves.toBeUndefined();
   expect([...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-label') === '切换为 Markdown')!.disabled).toBe(false);
 });

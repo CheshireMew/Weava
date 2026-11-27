@@ -21,7 +21,7 @@ export interface Extension {
   blocks?: Record<string, (block: Block, release: Release, entry?: Entry) => string>;
   blockDefinitions?: Record<string, BlockDefinition>;
   panels?: { id: string; label: string; themes?: string[]; fields: FieldDefinition[] }[];
-  schedules?: { id: string; intervalMs: number; run: () => Promise<void> }[];
+  schedules?: { id: string; intervalMs: number; runOnStart?: boolean; run: () => Promise<void> }[];
   render?: (entry: Entry, release: Release) => Promise<string | null> | string | null;
   transformHtml?: (html: string, release: Release, url: URL) => string | Promise<string>;
   metadata?: (entry: Entry, release: Release, url: URL) => Promise<MetadataContribution | null> | MetadataContribution | null;

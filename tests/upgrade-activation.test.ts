@@ -9,6 +9,7 @@ import {protectedUpgrade,recoverProtected} from '../packages/manager/src/upgrade
 import {requestHost} from '../packages/manager/src/host.ts';
 import {restoreCheckpoint} from '../packages/manager/src/operations.ts';
 import {captureSeo} from '../packages/manager/src/seo-check.ts';
+import {refreshExtensions} from '../packages/manager/src/extension-update.ts';
 
 const state=vi.hoisted(()=>({program:null as any,site:null as any,root:'',failure:'',activated:false,recovering:false}));
 const seoFixture=vi.hoisted(()=>({
@@ -17,6 +18,7 @@ const seoFixture=vi.hoisted(()=>({
   sitemaps:{},resources:{},
 }));
 vi.mock('../packages/manager/src/state.ts',async original=>({...await original<any>(),programFor:()=>state.program}));
+vi.mock('../packages/manager/src/extension-update.ts',()=>({refreshExtensions:vi.fn()}));
 vi.mock('../packages/manager/src/operations.ts',()=>({
   onlineWorkspace:vi.fn(async(home:string)=>{const root=join(home,'backups/blog/preflight-unit');mkdirSync(root,{recursive:true});return {root,stamp:'stable'};}),checkWorkspace:async()=>({}),
   adoptSite:async(_home:string,root:string,_id:string,_program:string,_build:string,options:any)=>{const point=join(root,'checkpoint');atomic(join(root,'.weava-update.json'),{status:'switched',point,programId:'old',online:{operation:options.operation}});return {point};},
@@ -61,6 +63,22 @@ it('reuses an approved unchanged rehearsal without repeating the two full crawls
  const updated=await protectedUpgrade(home,root,'blog',state.program.manifest.id,undefined,{acceptSeo:(check as any).approval});
  expect(updated).toMatchObject({verified:true,reusedPreflight:true});expect(captureSeo).toHaveBeenCalledTimes(3);
  expect(vi.mocked(captureSeo).mock.calls[2][0].discovery).toBe('selected');
+});
+it('binds approved rehearsals to the requested Crypto extension update',async()=>{
+ const home=join(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests','upgrade-crypto-'+randomUUID()),root=join(home,'site');
+ state.program=fixtureProgram(home);state.program.manifest.upgradeProtocol=2;state.root=root;state.site=new Site(root);state.failure='';state.activated=false;
+ atomic(join(root,'site.json'),{version:2,id:'blog',port:4500,features:[],template:'blank'});
+ atomic(join(root,'program.json'),{version:2,programId:'old',manifestHash:'a'.repeat(64),selectedAt:new Date().toISOString(),installationRoot:home});
+ writeFileSync(join(root,'cli-token'),'fixture-token');updateInstallation(home,value=>{value.sites.blog={root,autostart:false};});vi.stubGlobal('fetch',vi.fn(async()=>new Response('ok')));
+ const check=await protectedUpgrade(home,root,'blog',state.program.manifest.id,undefined,{check:true,refreshExtensions:['catalog']});
+ expect(refreshExtensions).toHaveBeenCalledTimes(1);
+ expect(json(join(root,'.weava-preflight.json')).refreshExtensions).toEqual(['catalog']);
+ const updated=await protectedUpgrade(home,root,'blog',state.program.manifest.id,undefined,{acceptSeo:(check as any).approval,refreshExtensions:['catalog']});
+ expect(updated).toMatchObject({verified:true,reusedPreflight:true});expect(refreshExtensions).toHaveBeenCalledTimes(1);
+ const before=vi.mocked(captureSeo).mock.calls.length;
+ await protectedUpgrade(home,root,'blog',state.program.manifest.id,undefined,{check:true,acceptSeo:(check as any).approval});
+ expect(vi.mocked(captureSeo).mock.calls.length).toBe(before+2);
+ expect(json(join(root,'.weava-preflight.json')).refreshExtensions).toEqual([]);
 });
 it.each(['lost-reply','proxy-check'])('preserves writes after activation during %s and resumes without restoring a checkpoint',async failure=>{
   const base=process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests',home=join(base,'upgrade-activation-'+randomUUID()),root=join(home,'site');

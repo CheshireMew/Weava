@@ -1,15 +1,16 @@
 import type { APIContext } from 'astro';
-import type { Site } from '../../../packages/core/src/site.ts';
+import type { Site } from '@weava/core/site';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { inside } from '../../../packages/runtime-common/src/paths.ts';
-import { mediaResponse } from '../../../packages/core/src/media-response.ts';
-import { mediaIdentity, mediaFile } from '../../../packages/core/src/paths.ts';
-import { siteIconHead } from '../../../packages/core/src/seo.ts';
-import { imageAttributes } from '../../../packages/core/src/media-display.ts';
-import { isAdminPage } from '../../../packages/core/src/admin-access.ts';
-import { assetResponse } from '../../../packages/core/src/asset-response.ts';
+import { mediaResponse } from '@weava/core/media';
+import { mediaIdentity, mediaFile } from '@weava/core/runtime';
+import { siteIconHead } from '@weava/core/seo';
+import { imageAttributes } from '@weava/core/media';
+import { isAdminPage } from '@weava/core/http';
+import { assetResponse } from '@weava/core/http';
+import {programAssetFile} from '../../../packages/runtime-common/src/program-assets.ts';
 export const developmentNonces = new WeakMap<Response, string>();
 const mime: Record<string, string> = {
   '.css': 'text/css',
@@ -40,6 +41,10 @@ export async function staticAssets(
   >,
 ) {
   const path = context.url.pathname;
+  if(!import.meta.env.DEV&&path.startsWith('/_astro/')){
+    const file=programAssetFile(site.root,path);
+    return file?assetResponse(file,context.request,mime[extname(file)]??'application/octet-stream'):new Response('Not found',{status:404});
+  }
   const adminPath = site.auth.adminPath();
   if (
     (path === '/admin' ||
@@ -72,9 +77,12 @@ export async function staticAssets(
   if (isAdminPage(path, adminPath) || path.startsWith('/_admin/assets/')) {
     const framework = process.env.WEAVA_FRAMEWORK ?? resolve(process.cwd(), '../..');
     const base = process.env.WEAVA_ADMIN_DIST ?? join(framework, 'apps/admin/dist');
-    const file = path.startsWith('/_admin/')
+    let file = path.startsWith('/_admin/')
       ? inside(base, decodeURIComponent(path.slice(8)))
       : join(base, 'index.html');
+    if(!existsSync(file)&&path.startsWith('/_admin/assets/')){
+      const retained=programAssetFile(site.root,path);if(!retained)return new Response('Not found',{status:404});file=retained;
+    }
     if (!existsSync(file)) return new Response('后台尚未构建，请运行 build。', { status: 503 });
     if (path.startsWith('/_admin/assets/'))
       return assetResponse(

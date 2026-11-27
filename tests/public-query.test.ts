@@ -7,6 +7,7 @@ import {newsletterCatalog,newsletterCover,newsletterRanking} from '../packages/c
 import {entryCover} from '../packages/core/src/entry-cover.ts';
 import {existsSync,readFileSync} from 'node:fs';
 import {defaultCoverVariants} from '../packages/runtime-common/src/default-covers.ts';
+import {searchPresentation} from '../packages/core/src/search-presentation.ts';
 const base=(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests')+'/public-query-'+Date.now();let sequence=0;const sites:Site[]=[];
 afterEach(()=>sites.splice(0).forEach(site=>site.close()));
 it('gives imageless articles stable local photos while preserving manual covers and first body images',()=>{
@@ -40,6 +41,17 @@ function fixture(){const site=new Site(join(base,String(sequence++)));sites.push
   const rows=site.store.list('entry');for(const row of rows)site.saveEntry({...row.value,document:{version:1,format:'markdown',source:'## Common body\n\n![Image](https://example.com/test.png)'}},row.revision);
   site.publish();return site;
 }
+it('prioritizes articles, excludes directory pagination and keeps player errors out of search',()=>{
+  const site=new Site(join(base,String(sequence++)));sites.push(site);
+  site.saveType({id:'post',label:'Post',fields:[],pathPrefix:'/posts/',template:'article'},null);
+  for(const [id,kind,path,body] of [['article','content','/posts/wallet/','<p>钱包正文</p><p hidden class="video-error">原站视频暂时无法加载。重试暗号</p>'],['index','page','/wallets/','<p>钱包目录</p>'],['archive','page','/wallets/page/2/','<p>钱包分页</p>']] as const)
+    site.saveEntry(entrySchema.parse({id,kind,type:kind==='content'?'post':undefined,title:'钱包',path,status:'published',document:{version:1,format:'markdown',source:body}}),null);
+  site.publish();
+  const found=queryPublished(site,{query:'钱包'},true);
+  expect(found.items.map(item=>item.id)).toEqual(['article','index']);expect(found.total).toBe(2);
+  expect(queryPublished(site,{query:'重试暗号'},true).total).toBe(0);
+  expect(searchPresentation(found.items[0],'钱包').snippet).not.toContain('无法加载');
+});
 it('matches existing query semantics for ordering, hierarchical categories, fields and later pages without loading bodies',()=>{
   const site=fixture(),release=site.visibleRelease()!,ids=(value:any)=>({...value,items:value.items.map((entry:any)=>entry.id)});
   const filtersList:ContentQuery[]=[{},{category:'parent'},{category:'child'},{type:'post',fields:{score:'1'}},{type:'post',fields:{flag:'true'}},{query:'ALPHA'}];

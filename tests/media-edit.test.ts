@@ -7,12 +7,18 @@ import { entrySchema } from '@weava/contracts';
 import * as documents from '../packages/core/src/documents.ts';
 import {mediaReferencesIn} from '../packages/core/src/media-references.ts';
 import {contentCover} from '../packages/core/src/entry-cover.ts';
+import {mediaValue} from '../packages/contracts/src/api-models.ts';
 const sites: Site[] = [], base = (process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests')+'/media-edit-' + Date.now();
 let sequence = 0;
 const create = () => { const site = new Site(base + '/' + sequence++); sites.push(site); return site; };
 const image = () => sharp({ create: { width: 800, height: 400, channels: 3, background: '#337755' } }).png().toBuffer();
 afterEach(() => sites.splice(0).forEach((site) => site.close()));
 describe('media library editing', () => {
+  it('accepts imported media whose creation date was never recorded, without fabricating one',()=>{
+    const legacy={name:'导入图片.jpg',url:'/media/imported.jpg',bytes:512};
+    expect(mediaValue.parse(legacy)).toEqual(legacy);
+    expect(mediaValue.parse({...legacy,createdAt:'2026-01-01T00:00:00Z'}).createdAt).toBe('2026-01-01T00:00:00Z');
+  });
   it('saves and publishes ordered lists containing links without interpreting numeric attributes as URLs',async()=>{
     const site=create(),file=await uploadMedia(site,Buffer.from('ordered list attachment'),'notes.txt');
     const row=site.saveEntry(entrySchema.parse({id:'ordered-links',kind:'page',title:'有序列表',path:'/ordered-links/',document:{version:1,format:'markdown',source:`3. [附件](${file.value.url})\n4. 第二项\n\n下一段\n\n9. [同一附件](${file.value.url})`}}),null);

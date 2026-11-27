@@ -14,7 +14,7 @@
 {"version":1,"extensions":[{"id":"studio","file":"studio.mjs","enabled":true}]}
 ```
 
-工厂接收 site、apiVersion、frameworkVersion、renderDocument、renderBlocks、pageMetadata、metadataHead、z（Zod）和 analytics 等服务。返回的 version 使用三段数字版本；dependencies 支持最低版本。启动依赖先于使用它的扩展，停止顺序相反。缺失、版本不符、循环和载入错误在后台“运行与备份”中显示，独立扩展仍能运行。
+工厂接收 site、apiVersion、frameworkVersion、renderDocument、renderBlocks、pageMetadata、metadataHead、remoteMediaResponse、z（Zod）和 analytics 等服务。返回的 version 使用三段数字版本；dependencies 支持最低版本。启动依赖先于使用它的扩展，停止顺序相反。缺失、版本不符、循环和载入错误在后台“运行与备份”中显示，独立扩展仍能运行。
 
 ```ts
 export default ({ site, z }) => ({
@@ -67,7 +67,7 @@ themes 声明进入后台主题选择。扩展 render 应按 release.settings.th
 E:\WeavaRuntime\weava.cmd site build my-site --apply
 ```
 
-构建失败继续使用原构建；公共程序构建不会覆盖网站扩展。原有 `extensions/index.mjs` 兼容入口仍保留。定时刷新应使用 `schedules`，以便维护时暂停并等待在途任务；更新验证期间不会调用 `start`，通过实际 HTTP 检查并启用后才开始运行。`start` 中的初始化工作应返回可等待的 Promise。
+构建失败继续使用原构建；公共程序构建不会覆盖网站扩展。原有 `extensions/index.mjs` 兼容入口仍保留。定时刷新应使用 `schedules`，以便维护时暂停并等待在途任务；可设置 `runOnStart: true`，在任务调度恢复后立即刷新一次，后续仍按 `intervalMs` 执行，刷新不阻塞网站就绪。更新验证期间不会调用 `start` 或执行刷新，通过实际 HTTP 检查并启用后才开始运行。`start` 仅承担必须在服务前完成的初始化，并返回可等待的 Promise。
 
 区块定义的 label、fields 和 schema 共用于后台表单、保存类型检查和发布必填检查；未声明表单的旧扩展仍能通过 CLI/API 配置。扩展渲染器负责转义自己的文本输出。产品不提供在线代码安装或插件市场。
 

@@ -10,12 +10,12 @@ import {WeavaError,VERSION} from '@weava/contracts';
 import {assertMaintenanceAvailable,withInstanceMaintenance} from './instance-access.ts';
 import {pathWithin} from './paths.ts';
 import {digestFile} from './file-io.ts';
-import {siteFiles} from './site-files.ts';
 import {repairSiteBuildLink} from './build-links.ts';
 import {siteRoutes} from './site-routes.ts';
 import {loadSiteRenderer} from './site-render.ts';
 import {BusinessStore,websiteContext} from './site-sdk.ts';
 import {migrateWebsite} from './site-migrations.ts';
+import {pinBackupFiles} from './backup-snapshot.ts';
 
 async function validateRestoredSite(root:string){
   const routes=siteRoutes(root);
@@ -69,33 +69,30 @@ export async function createBackup(site: Site, base: string, label = '手动备�
   mkdirSync(folder, { recursive: true });
   if(site.store.raw.inTransaction)throw new WeavaError('请在当前写入事务完成后开始备份。',409);
   const databases=['weava.sqlite','analytics.sqlite','business.sqlite'].filter(name=>existsSync(join(site.root,name)));
-  // WAL readers remain available. Hold all database write reservations together;
-  // media deletion also takes this reservation before moving any referenced file.
+  // Briefly fence writers to pin all WAL read snapshots and source file identities.
+  // The slow database/file copies and integrity checks run after releasing it.
   const fence=new Database(join(site.root,'weava.sqlite'),{fileMustExist:true});
-  const inventory=()=>siteFiles(site.root).sort().map(file=>{
-    const stat=lstatSync(file);
-    return {file,size:stat.size,mtime:stat.mtimeMs,ctime:stat.ctimeMs,ino:stat.ino};
-  });
+  const snapshots:{name:string;db:Database.Database}[]=[];
+  let pinnedFiles:ReturnType<typeof pinBackupFiles>|undefined;
   try {
     fence.pragma('busy_timeout=5000');
     for(const [index,name]of databases.slice(1).entries())fence.prepare('ATTACH DATABASE ? AS snapshot_'+index).run(join(site.root,name));
     fence.exec('BEGIN IMMEDIATE');
-    const sources=inventory();
     for(const name of databases){
       const db=new Database(join(site.root,name),{readonly:true,fileMustExist:true});
-      try{await db.backup(join(folder,name));}finally{db.close();}
+      snapshots.push({name,db});db.exec('BEGIN');db.prepare('SELECT COUNT(*) FROM sqlite_master').get();
     }
-    for (const {file} of sources) {
-      const target = join(folder, relative(site.root, file));
-      mkdirSync(resolve(target, '..'), { recursive: true });
-      copyFileSync(file, target);
-    }
-    if(JSON.stringify(sources)!==JSON.stringify(inventory())||databases.length!==['weava.sqlite','analytics.sqlite','business.sqlite'].filter(name=>existsSync(join(site.root,name))).length)
-      throw new WeavaError('备份期间网站文件发生变化，本次备份未完成，请重试。',409);
+    pinnedFiles=pinBackupFiles(site.root,folder);
+    fence.exec('ROLLBACK');
+    for(const {name,db} of snapshots)await db.backup(join(folder,name));
+    await pinnedFiles.copy();
+    pinnedFiles.close();pinnedFiles=undefined;
     verifyBackupContents(folder);
   } finally {
     if(fence.inTransaction)fence.exec('ROLLBACK');
     fence.close();
+    for(const {db}of snapshots){if(db.inTransaction)db.exec('ROLLBACK');db.close();}
+    pinnedFiles?.close();
   }
   const files = walk(folder).map((file) => ({
     path: relative(folder, file).replaceAll('\\', '/'),

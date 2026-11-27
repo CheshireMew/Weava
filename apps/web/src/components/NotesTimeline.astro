@@ -1,7 +1,9 @@
 ---
 import {textFor} from '@weava/contracts';
 import type {Release,PublishedEntry} from '@weava/contracts';
-import {isNote,renderNoteDocument,resolveContentLinks,imageAttributes,entryCover,responsiveImages} from '@weava/core';
+import { isNote, renderNoteDocument } from '@weava/core/content';
+import { resolveContentLinks, entryCover } from '@weava/core/render';
+import { imageAttributes, responsiveImages } from '@weava/core/media';
 import {load} from 'cheerio';
 import {site} from '../runtime.ts';
 interface Props {release:Release;items:PublishedEntry[];page?:number;pages?:number;previous?:string|null;next?:string|null;}

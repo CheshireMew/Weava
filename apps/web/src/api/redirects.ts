@@ -1,4 +1,4 @@
-import { redirectRecords, previewRedirects, saveRedirects } from '@weava/core';
+import { redirectRecords, previewRedirects, saveRedirects } from '@weava/core/publication';
 
 import type { ApiServices, AdminHandlers } from './types.ts';
 export function redirectsHandlers(services: Pick<ApiServices, 'site'>) {

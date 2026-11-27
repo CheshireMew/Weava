@@ -1,5 +1,6 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+const check = process.argv.includes('--check');
 const rows = [];
 for (const [name, version] of Object.entries({
   ...manifest.dependencies,
@@ -15,12 +16,8 @@ for (const [name, version] of Object.entries({
     usage: manifest.dependencies[name] ? 'runtime' : 'development',
   });
 }
-writeFileSync(
-  'docs/dependencies.json',
-  JSON.stringify(
-    { generatedAt: new Date().toISOString(), frameworkLicense: 'AGPL-3.0-only', packages: rows },
-    null,
-    2,
-  ),
-);
-console.log(JSON.stringify({ packages: rows.length }));
+const path = 'docs/dependencies.json', current = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : undefined;
+const changed = current?.frameworkLicense !== manifest.license || JSON.stringify(current?.packages) !== JSON.stringify(rows);
+if (changed && check) throw new Error('依赖声明未同步，请运行 node --import tsx scripts/dependencies.ts。');
+if (changed) writeFileSync(path, JSON.stringify({ generatedAt: new Date().toISOString(), frameworkLicense: manifest.license, packages: rows }, null, 2));
+console.log(JSON.stringify({ packages: rows.length, checked: check, changed }));

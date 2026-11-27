@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { dirname, join } from 'node:path';
+import type Database from 'better-sqlite3';
+import type { EntryPathSource } from './entry-paths.ts';
 import type { AnalyticsReport, AnalyticsVisitor, AnalyticsVisitorDetail } from '../../contracts/src/analytics.ts';
 import type { WordpressStatisticsSnapshot } from './wordpress-statistics.ts';
 import { normalizePath } from './paths.ts';
@@ -15,14 +15,11 @@ const contexts = new WeakMap<object, ReturnType<typeof visitorContext>>();
 const pathOf = (uri: string) => {
   try { return normalizePath(new URL(uri, 'https://weava.invalid').pathname); } catch { return uri; }
 };
-function sources(db: Database.Database): Source[] {
+function sources(db: Database.Database, entryPaths: EntryPathSource): Source[] {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='wp_statistics_sources'").get()) return [];
   const active = db.prepare('SELECT s.source_id,s.fingerprint,n.metadata FROM wp_statistics_sources s JOIN wp_statistics_snapshots n USING(fingerprint) ORDER BY s.source_id').all() as any[];
   if (!active.length) return [];
-  const content = new Database(join(dirname(db.name), 'weava.sqlite'), { readonly: true });
-  let entries: { id: string; path: string }[];
-  try { entries = content.prepare("SELECT id,json_extract(summary,'$.path') path FROM entry_list ORDER BY id").all() as typeof entries; }
-  finally { content.close(); }
+  const entries = entryPaths();
   const key = JSON.stringify([active.map(r => r.fingerprint), entries]);
   const old = cached.get(db); if (old?.key === key) return old.sources;
   const currentPaths = new Map(entries.map(e => [e.id, e.path]));
@@ -119,8 +116,7 @@ function lifetimeTotals(active: Source[]) {
   }
   return { views, visitors, pages, entries };
 }
-export function wordpressLifetime(db: Database.Database, path?: string) {
-  const active = sources(db); if (!active.length) return null;
+function sourceLifetime(active: Source[], path?: string) {
   const lifetime = lifetimes.get(active) ?? lifetimeTotals(active);
   lifetimes.set(active, lifetime);
   return { ...lifetime,
@@ -128,11 +124,15 @@ export function wordpressLifetime(db: Database.Database, path?: string) {
     pages: new Map(lifetime.pages), entries: new Map(lifetime.entries),
   };
 }
+export function wordpressLifetime(db: Database.Database, path?: string, entryPaths: EntryPathSource = () => []) {
+  const active = sources(db, entryPaths);
+  return active.length ? sourceLifetime(active, path) : null;
+}
 
 /** Imported counts participate in the ordinary report. Raw visits stay out of
  * native events: page aggregates, daily summaries and visit links overlap. */
-export function mergeWordpressAnalytics(db: Database.Database, native: AnalyticsReport, params: URLSearchParams): AnalyticsReport {
-  const active = sources(db); if (!active.length) return native;
+export function mergeWordpressAnalytics(db: Database.Database, native: AnalyticsReport, params: URLSearchParams, entryPaths: EntryPathSource = () => []): AnalyticsReport {
+  const active = sources(db, entryPaths); if (!active.length) return native;
   const report = structuredClone(native), { start, end, previousStart, previousEnd, days } = report.range;
   const pageRows = new Map(report.pages.map(p => [p.path, p])), sourceRows = new Map(report.sources.map(s => [JSON.stringify([s.channel, s.name]), s]));
   const dimensionKeys = { countries: 'country', browsers: 'browser', operatingSystems: 'os', devices: 'device', models: 'model' } as const;
@@ -215,7 +215,7 @@ export function mergeWordpressAnalytics(db: Database.Database, native: Analytics
   report.recentVisitors.sort((a, b) => b.lastSeen.localeCompare(a.lastSeen) || a.id.localeCompare(b.id)); report.recentVisitors = report.recentVisitors.slice(0, 100);
   report.activeVisitors.sort((a, b) => b.views - a.views || a.id.localeCompare(b.id)); report.activeVisitors = report.activeVisitors.slice(0, 100);
   if (importedViews) report.averageActiveMs = null;
-  const lifetime = wordpressLifetime(db, params.get('path') ? normalizePath(params.get('path')!) : undefined)!;
+  const lifetime = sourceLifetime(active, params.get('path') ? normalizePath(params.get('path')!) : undefined);
   report.lifetime.views += lifetime.views; report.lifetime.visitors += lifetime.visitors; report.lifetime.sessions = null;
   // The Puock theme counter measures the same article population separately.
   // Keep its imported rows, but select WP Statistics as the active baseline.
@@ -228,8 +228,8 @@ export function mergeWordpressAnalytics(db: Database.Database, native: Analytics
   return report;
 }
 
-export function wordpressVisitor(db: Database.Database, id: string, params: URLSearchParams, timezone: string): AnalyticsVisitorDetail | null {
-  const source = sources(db).find(s => id.startsWith(s.id + ':')); if (!source) return null;
+export function wordpressVisitor(db: Database.Database, id: string, params: URLSearchParams, timezone: string, entryPaths: EntryPathSource = () => []): AnalyticsVisitorDetail | null {
+  const source = sources(db, entryPaths).find(s => id.startsWith(s.id + ':')); if (!source) return null;
   const visitor = source.tables.visitors.find(v => identity(source, v.id) === id); if (!visitor) return null;
   const start = params.get('start')!, end = params.get('end')!, page = Math.max(1, Math.min(1000000, Math.trunc(Number(params.get('page')) || 1))), pageSize = 50;
   const records = [

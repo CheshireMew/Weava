@@ -4,12 +4,20 @@ import { paginate } from './query-rules.ts';
 import { digest } from '../../runtime-common/src/identity.ts';
 import { mediaUsage } from './media-usage.ts';
 import { indexRecord } from './record-indexes.ts';
+import { updateRevisionReferences } from './media-reference-index.ts';
 
 /** Catalog persistence, revision checks and atomic metadata changes. */
 export class MediaRepository {
   constructor(private store: Storage) {}
   usage(id: string) {
-    return mediaUsage(this.store, id);
+    return this.withUsage(id, usage => usage);
+  }
+  withUsage<T>(id: string, read: (usage: ReturnType<typeof mediaUsage>) => T): T {
+    const db = this.store.raw;
+    // Catch up legacy importer projections before opening the response snapshot.
+    if (!db.inTransaction) db.transaction(() => updateRevisionReferences(db)).immediate();
+    const action = () => read(mediaUsage(this.store, id));
+    return db.inTransaction ? action() : db.transaction(action).deferred();
   }
   get(id: string) {
     return this.store.get('media', id);
@@ -62,6 +70,10 @@ export class MediaRepository {
     return this.store.raw.transaction(action).immediate();
   }
   query(params: URLSearchParams) {
+    const read = () => this.readPage(params);
+    return this.store.raw.inTransaction ? read() : this.store.raw.transaction(read).deferred();
+  }
+  private readPage(params: URLSearchParams) {
     const q = (params.get('q') ?? '').toLowerCase(),
       kind = params.get('kind'),
       group = params.get('group');

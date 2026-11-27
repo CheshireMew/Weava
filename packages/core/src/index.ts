@@ -49,3 +49,5 @@ export * from './publication-plans.ts';
 export * from './image-variants.ts';
 
 export { mediaResponse } from './media-response.ts';
+export { remoteMediaResponse, type RemoteMediaOptions } from './remote-media-response.ts';
+export {importedPageMetadata} from './imported-seo.ts';

@@ -1,5 +1,6 @@
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { copyCryptoSource } from '../../crypto-extension/program-package.ts';
 
 /** Keep the editable source tree complete when an extension is installed. */
 export function installCryptoSource(
@@ -8,7 +9,7 @@ export function installCryptoSource(
   entry: 'index' | 'legacy',
 ) {
   mkdirSync(destination, { recursive: true });
-  cpSync(source, join(destination, 'crypto-src'), { recursive: true });
+  copyCryptoSource(source, join(destination, 'crypto-src'));
   writeFileSync(
     join(destination, 'index.ts'),
     `export { default } from './crypto-src/${entry}.ts';\n`,

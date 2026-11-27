@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-02T12:28:58.471Z",
+  "generatedAt": "2026-11-26T06:15:16.257Z",
   "frameworkLicense": "AGPL-3.0-only",
   "packages": [
     {
@@ -7,6 +7,13 @@
       "version": "11.1.9",
       "license": "MIT",
       "homepage": "https://docs.astro.build/en/guides/integrations-guide/node/",
+      "usage": "runtime"
+    },
+    {
+      "name": "@astrojs/react",
+      "version": "7.1.2",
+      "license": "MIT",
+      "homepage": "https://docs.astro.build/en/guides/integrations-guide/react/",
       "usage": "runtime"
     },
     {
@@ -60,6 +67,13 @@
     },
     {
       "name": "@lexical/rich-text",
+      "version": "0.52.0",
+      "license": "MIT",
+      "homepage": "git+https://github.com/facebook/lexical.git",
+      "usage": "runtime"
+    },
+    {
+      "name": "@lexical/selection",
       "version": "0.52.0",
       "license": "MIT",
       "homepage": "git+https://github.com/facebook/lexical.git",
@@ -135,10 +149,23 @@
       "usage": "runtime"
     },
     {
+      "name": "markdown-it-footnote",
+      "version": "4.0.0",
+      "license": "MIT",
+      "usage": "runtime"
+    },
+    {
       "name": "maxmind",
       "version": "5.0.7",
       "license": "MIT",
       "homepage": "https://github.com/runk/node-maxmind",
+      "usage": "runtime"
+    },
+    {
+      "name": "oxc-transform-react",
+      "version": "0.145.0",
+      "license": "MIT",
+      "homepage": "https://oxc.rs",
       "usage": "runtime"
     },
     {
@@ -212,6 +239,27 @@
       "usage": "runtime"
     },
     {
+      "name": "@codemirror/commands",
+      "version": "6.11.1",
+      "license": "MIT",
+      "homepage": "git+https://code.haverbeke.berlin/codemirror/commands.git",
+      "usage": "development"
+    },
+    {
+      "name": "@codemirror/state",
+      "version": "6.7.6",
+      "license": "MIT",
+      "homepage": "git+https://code.haverbeke.berlin/codemirror/state.git",
+      "usage": "development"
+    },
+    {
+      "name": "@codemirror/view",
+      "version": "6.43.15",
+      "license": "MIT",
+      "homepage": "git+https://code.haverbeke.berlin/codemirror/view.git",
+      "usage": "development"
+    },
+    {
       "name": "@types/better-sqlite3",
       "version": "7.6.13",
       "license": "MIT",
@@ -223,6 +271,13 @@
       "version": "14.1.2",
       "license": "MIT",
       "homepage": "https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/markdown-it",
+      "usage": "development"
+    },
+    {
+      "name": "@types/markdown-it-footnote",
+      "version": "3.0.4",
+      "license": "MIT",
+      "homepage": "https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/markdown-it-footnote",
       "usage": "development"
     },
     {

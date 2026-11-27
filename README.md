@@ -52,7 +52,7 @@ Weava 用来构建和管理博客、官网、作品集、文档站与资源目�
 
 ## 新建站点
 
-当前验收平台为 **Windows**，需要 Git、**Node.js 24.12–24.x** 和 **pnpm 12.4.2**。目前从源码准备程序；`setup.ps1` 会安装锁定依赖，并在缺少专用 pnpm 时安装指定版本。
+当前验收平台为 **Windows**，需要 Git、**Node.js 24.12–24.x** 和 **pnpm 12.4.2**。下列命令使用系统自带的 Windows PowerShell 5.1；脚本也支持 PowerShell 7。目前从源码准备程序；`setup.ps1` 会安装锁定依赖，并在缺少专用 pnpm 时安装指定版本。
 
 先在 PowerShell 中构建并登记一份共用程序：
 

@@ -16,7 +16,7 @@ import { MediaNode, EmbedNode } from './nodes.tsx';
 import {codeMetadata, footnoteOrphans} from './markdown.ts';
 import {ButtonLinkNode, DetailsNode, FootnoteNode, writingDescendants} from './WritingNodes.tsx';
 import {$isLinkNode} from '@lexical/link';
-import {escapeWritingHtml, writingStyles, inlineCode} from '../../../../packages/runtime-common/src/writing-format.ts';
+import {escapeWritingHtml, writingStyles, inlineCode, markdownMedia, type MarkdownMedia} from '../../../../packages/runtime-common/src/writing-format.ts';
 
 const codeBlock: Transformer = {
   ...CODE,
@@ -28,16 +28,8 @@ const codeBlock: Transformer = {
   },
 };
 
-const markdownLabel = (value: string) => value.replace(/[\\`*_[\]<>]/g, '\\$&');
-const markdownUrl = (value: string) => value.replace(/[\s()]/g, character => encodeURIComponent(character).replace(/\(/g, '%28').replace(/\)/g, '%29'));
-const mediaMarkdown = (node: import('lexical').LexicalNode) => {
-  if (!(node instanceof MediaNode)) return null;
-  if (node.__kind === 'video' || node.__kind === 'audio') return `<figure><${node.__kind} src="${escapeWritingHtml(node.__src)}" controls preload="metadata"></${node.__kind}>${node.__caption ? '<figcaption>' + escapeWritingHtml(node.__caption) + '</figcaption>' : ''}</figure>`;
-  let source = node.__kind === 'image' ? `![${markdownLabel(node.__alt)}](${markdownUrl(node.__src)})`
-    : `[${markdownLabel(node.__alt || ({video:'视频',audio:'音频',file:'下载附件'}[node.__kind] ?? '附件'))}](${markdownUrl(node.__src)})`;
-  if (node.__kind === 'image' && node.__href) source = `[${source}](${markdownUrl(node.__href)})`;
-  return source + (node.__caption ? '\n\n' + markdownLabel(node.__caption) : '');
-};
+const mediaMarkdown = (node: import('lexical').LexicalNode) => node instanceof MediaNode
+  ? markdownMedia({ kind: node.__kind as MarkdownMedia['kind'], url: node.__src, alt: node.__alt, caption: node.__caption, href: node.__href }) : null;
 
 export const linkedImage: Transformer = {
   type: 'text-match', dependencies: [MediaNode],

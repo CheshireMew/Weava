@@ -4,11 +4,13 @@ import type { Block, Release, PublishedEntry, Entry } from '@weava/contracts';
 import { plain, tokens } from './documents.ts';
 import { rememberPrivateMedia } from './media-policy.ts';
 import { indexPublishedRevisions } from './list-index.ts';
-import { publishedObjectKey, publishedMetadata, publishedHasBlocks, publishedResponsePath, publishedMedia } from './release-reader.ts';
+import { loadRelease,publishedObjectKey, publishedMetadata, publishedHasBlocks, publishedResponsePath, publishedMedia, publishedCollections } from './release-reader.ts';
+import {entryProjection,writeEntryProjection,prepareCatalog,writeCatalog} from './publication-catalog.ts';
 import { publicationDependencies,entryDependencies,validationSnapshot } from './publication-validation.ts';
 import { entryMediaReferences, mediaReferencesIn } from './media-references.ts';
 import { referencedLayouts } from './layouts.ts';
 import {BoundedCache} from './cache.ts';
+import {htmlSearchText} from './content-text.ts';
 
 const keyOf = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 interface Derivatives {media:BoundedCache<string,string[]>;search:BoundedCache<string,{key:string;text:string}>}
@@ -33,7 +35,7 @@ export function blockText(blocks: Block[],entry?:Entry,release?:Release,seen=new
       const target = p.entryId ? release.entries.find(item => item.id === p.entryId && item.visibility !== 'private') : entry;
       if (target && !seen.has('entry:' + target.id)) own = target.blocks.length ? blockText(target.blocks,target,release,new Set(seen).add('entry:' + target.id)) : plain(target === entry ? (target as PublishedEntry).html ?? '' : (target as PublishedEntry).html);
     }
-    return plain(own) + ' ' + blockText(block.children ?? [],entry,release,seen);
+    return htmlSearchText(own) + ' ' + blockText(block.children ?? [],entry,release,seen);
   }).join(' ');
 }
 
@@ -51,7 +53,7 @@ interface Manifest {
   catalogKey?: string;
 }
 /** Serialize, hash and derive indexes before taking the publication write lock. */
-export function prepareReleaseStorage(db: Database.Database, release: Release) {
+export function prepareReleaseStorage(db: Database.Database, release: Release,includeCatalog=true) {
   const cache=derivativeCache(db);
   const objects = new Map<string, {kind:string;data:string}>();
   const object = (_db: Database.Database, kind: string, value: unknown) => {
@@ -66,41 +68,53 @@ export function prepareReleaseStorage(db: Database.Database, release: Release) {
   const sources:{entryKey:string;dependencyKey:string;searchKey:string}[]=[];
   const media:{entryId:string;paths:Set<string>;private:boolean}[]=[];
   const catalog:any[]=[];
+  const projections=new Map<string,ReturnType<typeof entryProjection>>();
+  const storedProjection=db.prepare("SELECT 1 FROM sqlite_master WHERE name='publication_entry_projections'").get()?db.prepare('SELECT 1 FROM publication_entry_projections WHERE key=?'):undefined;
   const layoutKeys=new WeakMap<object,string>();
   const hasSourceCache=!!db.prepare("SELECT 1 FROM sqlite_master WHERE name='publication_search_sources'").get();
   const sourceLookup=hasSourceCache?db.prepare('SELECT s.search_key FROM publication_search_sources s JOIN publication_search_keys k ON k.key=s.search_key WHERE s.entry_key=? AND s.dependency_key=?'):undefined;
+  const activeRelease=(db.prepare("SELECT value FROM state WHERE key='release'").get() as {value:string}|undefined)?.value??'';
+  const activeSearch=db.prepare('SELECT 1 FROM publication_members WHERE object_key=? AND release_id=?');
   for (const [position, entry] of release.entries.entries()) {
-    const key = publishedObjectKey(entry) ?? object(db, 'entry', entry);
+    const retainedKey=publishedObjectKey(entry),key=retainedKey??object(db,'entry',entry);
     manifest.entryKeys.push(key);
     const hasBlocks=publishedHasBlocks(entry);
     const layouts=referencedLayouts(entry,release),layoutKey=keyOf(layouts.map(layout=>{let value=layoutKeys.get(layout);if(!value){value=keyOf(layout);layoutKeys.set(layout,value);}return value;}));
     const mediaKey=key+':'+layoutKey,priorMedia=publishedMedia(entry);
     let paths=priorMedia?.layouts===layoutKey?priorMedia.paths:cache.media.get(mediaKey);
     if(!paths){paths=[...entryMediaReferences(entry,release)];cache.media.set(mediaKey,paths,mediaKey.length*2+JSON.stringify(paths).length*2);}
-    catalog.push({key,summary:publishedMetadata(entry),hasBlocks,responsePath:publishedResponsePath(entry)??null,dependencies:entryDependencies(entry),validation:validationSnapshot(entry),media:{layouts:layoutKey,paths}});
-    const dependencyKey=hasBlocks?keyOf([release.settings,release.layouts,publicationDependencies(entry,release)]):'';
+    // Newly prepared entries may reuse an old object's hash. Its old release
+    // can be archived before commit, so retain their projection/search payloads.
+    if(!retainedKey||!storedProjection?.get(key))projections.set(key,entryProjection(entry));
+    catalog.push({key,summary:publishedMetadata(entry),hasBlocks,collections:publishedCollections(entry),responsePath:publishedResponsePath(entry)??null,dependencies:entryDependencies(entry),validation:validationSnapshot(entry),media:{layouts:layoutKey,paths}});
+    const dependencyKey=keyOf(['visible-search-text-v2',...(hasBlocks?[release.settings,release.layouts,publicationDependencies(entry,release)]:[])]);
     let searchKey=(sourceLookup?.get(key,dependencyKey) as {search_key:string}|undefined)?.search_key;
+    const previousSearchKey=searchKey;
     let searchText='';
-    if(!searchKey){
+    if(!searchKey||!retainedKey||!activeSearch.get(searchKey,activeRelease)){
       const cacheKey=key+':'+dependencyKey,known=cache.search.get(cacheKey);
       if(known){searchKey=known.key;searchText=known.text;}
       else{
-        searchText=tokens([entry.title,entry.description,hasBlocks?'':plain(entry.html),hasBlocks?blockText(entry.blocks,entry,release):'',entry.categories.join(' '),entry.tags.join(' ')].join(' '));
+        searchText=tokens([entry.title,entry.description,hasBlocks?'':htmlSearchText(entry.html??''),hasBlocks?blockText(entry.blocks,entry,release):'',entry.categories.join(' '),entry.tags.join(' ')].join(' '));
         searchKey=keyOf({kind:'search',entryKey:key,text:searchText});
         cache.search.set(cacheKey,{key:searchKey,text:searchText},cacheKey.length*2+searchText.length*2+128);
       }
-      if(hasSourceCache)sources.push({entryKey:key,dependencyKey,searchKey});
+      if(hasSourceCache&&searchKey!==previousSearchKey)sources.push({entryKey:key,dependencyKey,searchKey});
     }
     members.push({entryId:entry.id,position,searchKey,searchText,indexable:entry.indexable&&entry.visibility!=='private'});
     media.push({entryId:entry.id,paths:new Set(paths),private:entry.visibility==='private'});
   }
   manifest.catalogKey=object(db,'catalog',catalog);
-  return {release,objects,members,sources,media,manifest:JSON.stringify(manifest),globalMedia:mediaReferencesIn([release.settings,referencedLayouts(undefined,release)])};
+  return {release,objects,members,sources,media,projections,catalog,catalogKey:manifest.catalogKey,catalogWrite:includeCatalog?prepareCatalog(db,manifest.catalogKey,catalog):undefined,manifest:JSON.stringify(manifest),globalMedia:mediaReferencesIn([release.settings,referencedLayouts(undefined,release)])};
 }
-export function writeReleaseStorage(db: Database.Database, prepared:ReturnType<typeof prepareReleaseStorage>, updateExisting=false){
-  const {release,objects,members,sources,media,manifest,globalMedia}=prepared;
+export function writeReleaseStorage(db: Database.Database, prepared:ReturnType<typeof prepareReleaseStorage>, updateExisting=false,activateCatalog=true){
+  const {release,objects,members,sources,media,projections,catalogWrite,manifest,globalMedia}=prepared;
   const insert=db.prepare('INSERT OR IGNORE INTO publication_objects(key,kind,data) VALUES(?,?,?)');
   for(const [key,{kind,data}] of objects)insert.run(key,kind,data);
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='publication_catalogs'").get()){
+    for(const [key,value]of projections)writeEntryProjection(db,key,value);
+    if(activateCatalog)writeCatalog(db,catalogWrite);
+  }
   if(sources.length){const source=db.prepare('INSERT OR REPLACE INTO publication_search_sources VALUES(?,?,?)');for(const row of sources)source.run(row.entryKey,row.dependencyKey,row.searchKey);}
   const member=db.prepare('INSERT INTO publication_members(release_id,object_key,entry_id,position) VALUES(?,?,?,?)'),indexed=db.prepare('INSERT OR IGNORE INTO publication_search_keys(key) VALUES(?)'),fts=db.prepare('INSERT INTO publication_fts(object_key,tokens) VALUES(?,?)');
   for(const row of members){member.run(release.id,row.searchKey,row.entryId,row.position);if(row.indexable&&indexed.run(row.searchKey).changes)fts.run(row.searchKey,row.searchText);}
@@ -115,6 +129,16 @@ export function writeReleaseStorage(db: Database.Database, prepared:ReturnType<t
 export function storeRelease(db: Database.Database, release: Release, updateExisting = false) {
   writeReleaseStorage(db,prepareReleaseStorage(db,release),updateExisting);
 }
+/** Restore source manifests byte-for-byte; indexes are independent derivatives. */
+export function restoreReleaseStorage(db:Database.Database,raw:string){
+  const original=JSON.parse(raw),prepared=prepareReleaseStorage(db,loadRelease(db,raw),false);
+  if(original.catalogKey&&original.catalogKey!==prepared.catalogKey){
+    prepared.objects.delete(prepared.catalogKey);
+    prepared.catalogKey=original.catalogKey;
+  }
+  prepared.manifest=raw;
+  writeReleaseStorage(db,prepared,false,false);
+}
 export { loadRelease } from './release-reader.ts';
 
 export function searchRelease(db: Database.Database, release: Release, query: string) {
@@ -128,15 +152,15 @@ export function searchRelease(db: Database.Database, release: Release, query: st
       try{
         index.exec("CREATE VIRTUAL TABLE search USING fts5(id UNINDEXED,position UNINDEXED,tokens,tokenize='unicode61')");
         const insert=index.prepare('INSERT INTO search VALUES(?,?,?)');
-        for(const [position,entry] of release.entries.entries())if(entry.indexable&&entry.visibility!=='private')insert.run(entry.id,position,tokens([entry.title,entry.description,publishedHasBlocks(entry)?blockText(entry.blocks,entry,release):plain(entry.html),entry.categories.join(' '),entry.tags.join(' ')].join(' ')));
+        for(const [position,entry] of release.entries.entries())if(entry.indexable&&entry.visibility!=='private')insert.run(entry.id,position,tokens([entry.title,entry.description,publishedHasBlocks(entry)?blockText(entry.blocks,entry,release):htmlSearchText(entry.html??''),entry.categories.join(' '),entry.tags.join(' ')].join(' ')));
         return index.prepare('SELECT id FROM search WHERE search MATCH ? ORDER BY rank,position').all(match) as {id:string}[];
       }finally{index.close();}
     }
     return db.prepare(`SELECT m.entry_id id FROM publication_fts f JOIN publication_members m ON m.object_key=f.object_key
     WHERE publication_fts MATCH ? AND m.release_id=? ORDER BY rank,m.position`).all(match, release.id) as { id: string }[];
   })();
-  const entries = new Map(release.entries.filter((entry) => entry.visibility !== 'private' && entry.indexable).map((entry) => [entry.id, entry]));
-  return found.flatMap(({ id }) => {
+  const entries = new Map(release.entries.filter((entry) => entry.visibility !== 'private' && entry.indexable && !(entry.kind === 'page' && /\/page\/\d+\/$/.test(entry.path))).map((entry) => [entry.id, entry]));
+  return found.sort((a,b)=>Number(entries.get(b.id)?.kind==='content')-Number(entries.get(a.id)?.kind==='content')).flatMap(({ id }) => {
     const entry = entries.get(id);
     return entry ? [{ id, path: entry.path, title: entry.title, description: entry.description }] : [];
   });

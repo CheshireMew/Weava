@@ -14,6 +14,32 @@ import {
 } from '../packages/manager/src/state.ts';
 import { verifyProgram } from '../packages/core/src/programs.ts';
 import { programEntries } from '../packages/runtime-common/src/program-manifest.ts';
+import { fixtureProgram } from './fixtures/managed-program.ts';
+import {escapeHtml} from '../packages/runtime-common/src/html.ts';
+import {escapeWritingHtml} from '../packages/runtime-common/src/writing-format.ts';
+import {escape as escapeDocument} from '../packages/core/src/documents.ts';
+import {escape as escapeExtension} from '../packages/crypto-extension/src/html.ts';
+import { loadInstallation, programFor } from '../packages/manager/src/state.ts';
+
+it('shares HTML escaping across writing, public documents and optional extensions',()=>{
+  for(const value of [null,undefined,42,'<&>"\'']){
+    const expected=escapeHtml(value);
+    expect(escapeDocument(value)).toBe(expected);expect(escapeExtension(value)).toBe(expected);
+    expect(escapeWritingHtml(value)).toBe(expected);
+  }
+  expect(escapeHtml('<&>"\'')).toBe('&lt;&amp;&gt;&quot;&#39;');
+});
+
+it.each(['admin/assets/extra.js','web/client/extra.css','runtime/extra.mjs'])('rejects unlisted %s through verification and program selection', path => {
+  const home=join(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests','unlisted-'+crypto.randomUUID());
+  const program=fixtureProgram(home);
+  expect(()=>verifyProgram(program.root)).not.toThrow();
+  expect(()=>programFor(loadInstallation(home))).not.toThrow();
+  mkdirSync(resolve(program.root,path,'..'),{recursive:true});writeFileSync(join(program.root,path),'unlisted');
+  expect(()=>verifyProgram(program.root)).toThrow(/程序文件.*校验失败/);
+  expect(()=>verifyManaged(program.root)).toThrow(/程序文件.*校验失败/);
+  expect(()=>programFor(loadInstallation(home))).toThrow(/程序文件.*校验失败/);
+});
 
 it('shares lexical path containment, accepting dot-prefixed names while rejecting parent and sibling escapes', () => {
   const root = resolve((process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests')+'/runtime-common-paths');
@@ -56,7 +82,7 @@ it('uses the same manifest, platform, file and dependency checks for legacy and 
   expect(() => verifyProgram(root)).toThrow(/平台/);
   expect(() => verifyManaged(root)).toThrow(/平台/);
   save({ ...manifest, files: files.filter((file) => file.path !== 'runtime/manager.mjs') });
-  expect(() => verifyProgram(root)).not.toThrow();
+  expect(() => verifyProgram(root)).toThrow(/程序文件.*校验失败/);
   expect(() => verifyManaged(root)).toThrow(/manager.mjs/);
   save();
   writeFileSync(join(root, dependency), 'changed dependency');

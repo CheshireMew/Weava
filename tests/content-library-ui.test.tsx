@@ -22,6 +22,16 @@ function model() {
   return current;
 }
 
+it('uses the same option labels as the field editor without changing stored enum identities', async () => {
+  const current=model();
+  current.state.types[0].value.fields=[{key:'platform',label:'来源',type:'select',options:['general'],optionLabels:{general:'原创文章'}}];
+  current.state.types[0].value.admin.columns=['platform'];
+  current.items[0].value.fields={platform:'general'};
+  await act(async()=>root.render(<ContentEntries model={current}/>));
+  expect(host.querySelector('.publication-custom')?.textContent).toBe('来源：原创文章');
+  expect(current.items[0].value.fields.platform).toBe('general');
+});
+
 it('asks for the creation type when viewing all types and names filtered creation explicitly',async()=>{
   const current=model();
   current.state.types.unshift({id:'doc',value:{id:'doc',label:'文档',fields:[]}});

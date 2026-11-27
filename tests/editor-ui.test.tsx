@@ -12,12 +12,39 @@ import {$getRoot,$getSelection,$isNodeSelection,$isTextNode,CONTROLLED_TEXT_INSE
 import {EditorView} from '@codemirror/view';
 import {exportMarkdown} from '../apps/admin/src/editor/transformers.tsx';
 import {MarkdownEditor} from '../apps/admin/src/editor/MarkdownEditor.tsx';
+import {EditSessionsProvider,useEditSessions} from '../apps/admin/src/EditSessions.tsx';
 
-vi.mock('../apps/admin/src/Selectors.tsx', () => ({ useSelectors: () => ({ media: async () => null }) }));
+const pickContent = vi.hoisted(() => vi.fn());
+vi.mock('../apps/admin/src/Selectors.tsx', () => ({ useSelectors: () => ({ media: async () => null, content: pickContent, contentLink: pickContent }) }));
 vi.mock('../apps/admin/src/api.ts', () => ({api: vi.fn(async () => ({value: {path: '/guide/target/', title: '目标文章'}}))}));
 let host: HTMLDivElement, toolbarHost: HTMLDivElement, root: Root;
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); toolbarHost = document.createElement('div'); document.body.append(toolbarHost, host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); toolbarHost.remove(); });
+it('inserts a literal content title while preserving intentional Markdown in selected link text', async () => {
+  const title = 'Study *notes* [A]', error = vi.fn();
+  let setSource!: (source: string) => void;
+  function Harness() {
+    const [source, change] = useState(''); setSource = change;
+    return <MarkdownEditor source={source} onChange={change} onMode={() => {}} onMedia={async () => null} onDrop={() => {}} compact={false} snippets={false} uploading={false} onError={error} />;
+  }
+  await act(async () => root.render(<Harness />));
+  pickContent.mockResolvedValueOnce({id:'literal',title,path:'/literal/'});
+  await clickFormat('链接');
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find(button => button.textContent === '链接到内容')!.click());
+  const field = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  let page = load(renderDocument({version:1,format:'markdown',source:field.value}));
+  expect(page('a').text()).toBe(title); expect(page('a em')).toHaveLength(0);
+  await clickFormat('撤销'); expect(field.value).toBe('');
+  await act(async () => setSource('**selected**'));
+  await act(async () => { field.focus(); field.setSelectionRange(0, field.value.length); field.dispatchEvent(new Event('select', {bubbles:true})); });
+  await clickFormat('链接');
+  await input(document.querySelector<HTMLInputElement>('[aria-label="链接地址"]')!, 'https://example.test/a (b)');
+  await act(async () => document.querySelector<HTMLFormElement>('dialog form')!.dispatchEvent(new Event('submit', {bubbles:true,cancelable:true})));
+  page = load(renderDocument({version:1,format:'markdown',source:field.value}));
+  expect(page('a strong').text()).toBe('selected');
+  expect(page('a').attr('href')).toBe('https://example.test/a%20%28b%29');
+  expect(error).not.toHaveBeenCalled();
+});
 async function clickFormat(name: string) {
   const label = name === '代码' ? '代码块' : name;
   if (!document.querySelector(`[aria-label="${label}"]`)) await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="插入内容"]')!.click());
@@ -26,6 +53,27 @@ async function clickFormat(name: string) {
 async function input(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => {Object.getOwnPropertyDescriptor(element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(element, value); element.dispatchEvent(new Event('input', {bubbles: true}));});
 }
+it('coalesces native Lexical typing without serializing the document per input and flushes on save or blur',async()=>{
+ const original=importedDocument('<p>'+('长文内容。'.repeat(9000))+'</p>'),changed=vi.fn(),error=vi.fn();
+ let prepare!:()=>Promise<void>;
+ function Harness(){const manager=useEditSessions();prepare=manager.prepare;const[value,setValue]=useState(original);return <Editor value={value} outputFormat="lexical" onChange={next=>{changed(next);setValue(next);}} onMedia={async()=>null} onError={error}/>;}
+ await act(async()=>root.render(<EditSessionsProvider><Harness/></EditSessionsProvider>));
+ const editable=host.querySelector<HTMLElement>('.visual-editor')!,editor=(editable as any).__lexicalEditor,initial=editor.getEditorState();
+ const serialize=vi.spyOn(Object.getPrototypeOf(initial),'toJSON');
+ try{
+  await act(async()=>{
+   editable.focus();editable.dispatchEvent(new InputEvent('input',{bubbles:true}));
+   for(const value of ['一','二','三'])editor.update(()=>{const text=$getRoot().getFirstDescendant();if($isTextNode(text))text.setTextContent(text.getTextContent()+value);},{discrete:true});
+  });
+  expect(changed).not.toHaveBeenCalled();expect(serialize).not.toHaveBeenCalled();
+  await act(async()=>prepare());expect(changed).toHaveBeenCalledTimes(1);expect(renderDocument(changed.mock.calls[0][0])).toContain('一二三');
+  await act(async()=>{editor.setEditorState(initial);});await act(async()=>prepare());
+  expect(changed.mock.calls.at(-1)![0]).toBe(original);
+  changed.mockClear();
+  await act(async()=>{editor.update(()=>{const text=$getRoot().getFirstDescendant();if($isTextNode(text))text.setTextContent(text.getTextContent()+'失焦前的最后输入');},{discrete:true});editable.dispatchEvent(new FocusEvent('focusout',{bubbles:true}));});
+  expect(renderDocument(changed.mock.calls.at(-1)![0])).toContain('失焦前的最后输入');expect(error).not.toHaveBeenCalled();
+ }finally{serialize.mockRestore();}
+});
 
 it('loads large Markdown in complete blocks and flushes the last pending edit before changing modes',async()=>{
  const source=('这一段保留原始内容和完整段落。'.repeat(4)+'\n\n').repeat(1024)+'结束[^ref]\n\n[^ref]: **完整脚注**',changed=vi.fn(),error=vi.fn();
@@ -49,6 +97,17 @@ it('loads large Markdown in complete blocks and flushes the last pending edit be
  await clickFormat('切换为富文本');
  for(let i=0;i<100&&host.querySelector('[aria-busy="true"]');i++)await act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
  expect(host.querySelector('.visual-editor')?.textContent?.includes('后来补充')).toBe(true);expect(error).not.toHaveBeenCalled();
+ await clickFormat('切换为 Markdown');
+ const shrinking=EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-content')!)!;
+ await act(async()=>shrinking.dispatch({changes:{from:0,to:shrinking.state.doc.length,insert:'缩短后必须保留的正文。'}}));
+ await clickFormat('切换为富文本');
+ const shortened=host.querySelector<HTMLElement>('.visual-editor')!;
+ expect(shortened.textContent).toBe('缩短后必须保留的正文。');
+ expect(host.querySelector('[aria-busy="true"]')).toBeNull();
+ const shortenedEditor=(shortened as any).__lexicalEditor;
+ await act(async()=>{shortened.focus();shortened.dispatchEvent(new InputEvent('input',{bubbles:true}));shortenedEditor.update(()=>{const text=$getRoot().getFirstDescendant();if($isTextNode(text))text.setTextContent(text.getTextContent()+'继续写作');},{discrete:true});});
+ expect(changed.mock.lastCall?.[0].source).toBe('缩短后必须保留的正文。继续写作');
+ expect(error).not.toHaveBeenCalled();
 });
 
 it('keeps an asynchronous source upload when older long-document history is undone',async()=>{

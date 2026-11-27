@@ -1,33 +1,25 @@
 ---
 import SiteLocale from '../components/SiteLocale.astro';
 import {systemRoutes, textFor} from '@weava/contracts';
-import {selectPublicPage} from '../../../../packages/core/src/public-page-selection.ts';
+import { selectPublicPage } from '@weava/core/publication';
 import {publicDocumentResponse} from '../public-documents.ts';
 import {customPageResponse} from '../custom-page.ts';
 import { site, siteExtension, engagement, features } from '../runtime.ts';
-import {
-  responsiveImages,
-  imageAttributes,
-  escape as e,
-  renderNavigation,
-  queryPublished,
-  contentQuery,
-  pageLinks,
-  renderEntryTemplate,
-  renderSharedRegion,
-  originalWordPressImages,
-  feedLinks,
-} from '@weava/core';
+import { responsiveImages, imageAttributes } from '@weava/core/media';
+import { escape as e, renderNavigation, renderEntryTemplate, renderSharedRegion, feedLinks } from '@weava/core/render';
+import { queryPublished, contentQuery, pageLinks, originalWordPressImages } from '@weava/core/content';
 import '../styles/site.css';
 import SearchResults from '../components/SearchResults.astro';
 import Newsletter from '../themes/Newsletter.astro';
 import Library from '../themes/Library.astro';
 import NotesTimeline from '../components/NotesTimeline.astro';
-import {notesTimeline,notesPath,paginate} from '@weava/core';
+import { notesTimeline, notesPath, paginate } from '@weava/core/content';
 import ArticleComments from '../themes/ArticleComments.astro';
 import SeoHead from '../components/SeoHead.astro';
 import Advertisement from '../components/Advertisement.astro';
 import SiteInfoLinks from '../components/SiteInfoLinks.astro';
+import { publishedDisplay, publishedHasVideo, publishedSource } from '@weava/core/publication';
+import {prepareLibraryPage} from '../themes/library-page.ts';
 import { WeavaError, supportsDiscussion } from '@weava/contracts';
 const owner=site.authenticate(Astro.cookies.get('weava-session')?.value??'');
 let page:ReturnType<typeof selectPublicPage>;
@@ -44,9 +36,10 @@ const sitemapMetadata = new Map();
 if (Astro.url.pathname === systemRoutes.sitemap || Astro.url.pathname === systemRoutes.videoSitemap) {
   const manager = await siteExtension;
   const entries = release.entries.filter(item => item.indexable && item.visibility !== 'private' &&
-    (Astro.url.pathname === systemRoutes.sitemap || item.html?.includes('<video')));
+    (Astro.url.pathname === systemRoutes.sitemap || publishedHasVideo(item)));
   for (let offset = 0; offset < entries.length; offset += 4) await Promise.all(entries.slice(offset, offset + 4).map(async item => {
-    sitemapMetadata.set(item.id, await manager.metadata(item, release, new URL(item.path, release.settings.domain), { html: item.html }));
+    const display=publishedDisplay(item);
+    sitemapMetadata.set(item.id, await manager.metadata(item, release, new URL(item.path, release.settings.domain), { html: !display||display.hasFaq||display.hasVideo?item.html:undefined,media:true }));
   }));
 }
 const documentResponse=publicDocumentResponse(release,Astro.url,sitemapMetadata);
@@ -64,7 +57,8 @@ if (missing) Astro.response.status = 404;
 const canonical = settings.domain.replace(/\/$/, '') + (entry?.path ?? Astro.url.pathname);
 const title = entry?.title ?? (missing ? t('页面未找到') : t('搜索'));
 const description = entry?.description ?? settings.description;
-const content = responsiveImages(site, originalWordPressImages(
+const libraryPage=settings.theme==='library'?prepareLibraryPage(site,release,entry,Astro.url,(await siteExtension).blocks):undefined;
+const content = libraryPage?.metadataHtml ?? responsiveImages(site, originalWordPressImages(
   entry ? renderEntryTemplate(entry, release, (await siteExtension)?.blocks, { url: Astro.url, editable: preview && Astro.url.searchParams.get('editor') === '1', editTemplate: preview && !!Astro.url.searchParams.get('layout') && release.layouts?.find((layout) => layout.id === Astro.url.searchParams.get('layout'))?.kind === 'template' }) : '', entry));
 const headerRegion = responsiveImages(site, renderSharedRegion('header', release, entry, (await siteExtension)?.blocks));
 const footerRegion = responsiveImages(site, renderSharedRegion('footer', release, entry, (await siteExtension)?.blocks));
@@ -83,8 +77,8 @@ const discussion=interactive?engagement.summary(entry!.id,/^[a-f0-9]{64}$/.test(
 ---
 
 <!doctype html>
-{settings.theme === 'library' ? <Library release={release} entry={entry} metadata={metadata} preview={preview} missing={missing} results={results} searchPagination={{...searchLinks,page:resultsPage.page,pages:resultsPage.pages,total:resultsPage.total}}/> : <>
-{settings.theme === 'newsletter' ? <Newsletter release={release} entry={entry} title={title} description={description} canonical={metadata.canonical} schema={schema} metadata={metadata} content={content} beforeRegion={beforeRegion} afterRegion={afterRegion} headerRegion={headerRegion} footerRegion={footerRegion} results={results} searchPagination={{ ...searchLinks, page: resultsPage.page, pages: resultsPage.pages, total: resultsPage.total }} preview={preview} missing={missing} owner={owner} /> : <>
+{settings.theme === 'library' ? <Library release={release} entry={entry} prepared={libraryPage!} headerRegion={headerRegion} footerRegion={footerRegion} beforeRegion={beforeRegion} afterRegion={afterRegion} discussion={discussion} metadata={metadata} preview={preview} missing={missing} results={results} searchPagination={{...searchLinks,page:resultsPage.page,pages:resultsPage.pages,total:resultsPage.total}}/> : <>
+{settings.theme === 'newsletter' ? <Newsletter release={release} entry={entry} title={title} description={description} canonical={metadata.canonical} schema={schema} metadata={metadata} content={content} beforeRegion={beforeRegion} afterRegion={afterRegion} headerRegion={headerRegion} footerRegion={footerRegion} results={results} searchPagination={{ ...searchLinks, page: resultsPage.page, pages: resultsPage.pages, total: resultsPage.total }} preview={preview} missing={missing} owner={owner} discussion={discussion} /> : <>
 <html lang={settings.language}>
   <head
     ><meta charset="utf-8" /><meta
@@ -97,6 +91,7 @@ const discussion=interactive?engagement.summary(entry!.id,/^[a-f0-9]{64}$/.test(
     /></head
   >
   <body
+    data-theme="default"
     style={`--accent:${theme.accent};--paper:${theme.background};--width:${theme.width}px;--radius:${theme.radius}px;--space:${theme.spacing}px;font-family:${theme.font}`}
     data-release={release.id}
     data-article-id={interactive?entry?.id:undefined} data-canonical={canonical} data-language={settings.language} data-timezone={settings.timezone}
@@ -166,7 +161,7 @@ const discussion=interactive?engagement.summary(entry!.id,/^[a-f0-9]{64}$/.test(
     <div class="wrap weava-advertisement-region"><Advertisement settings={settings} position="siteBottom" /></div>
     <SiteInfoLinks release={release} />
     {footerRegion ? <footer class="wrap" set:html={footerRegion} /> : <footer class="wrap site-footer">
-      <span>{settings.footer}</span>{(settings.sourceUrl || release.entries.some((e) => e.path === '/about/' && !e.source?.siteInfoRole)) &&
+      <span>{settings.footer}</span>{(settings.sourceUrl || release.entries.some((e) => e.path === '/about/' && !publishedSource(e)?.siteInfoRole)) &&
         <a href={settings.sourceUrl || '/about/'}>{settings.sourceUrl ? t('源代码') : t('关于')}</a>}
       <a href="/rss.xml">RSS</a>
     </footer>}

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Entry, Revision } from '@weava/contracts';
 import type { EditSession } from './edit-session.ts';
-import type { ContentState } from './content-models.ts';
 import { recordEntryLocation } from './admin-location.ts';
 import { api } from './api.ts';
 import { drafts } from './draft-repository.ts';
@@ -17,11 +16,10 @@ export function useEntrySelection(
   conflict: ReturnType<typeof useEntryConflict>,
   options: {
     persist: () => Promise<Revision<Entry> | null>;
-    receiveSchedules: (schedules: ContentState['schedules']) => void;
     setError: (message: string) => void;
   },
 ) {
-  const { persist, receiveSchedules, setError } = options;
+  const { persist, setError } = options;
   const { recoveryOrigin, setRestoreLocal, setRecoveryCopies, setDraftNotice, forgetDraft } =
     recovery;
   const { showConflict } = conflict;
@@ -129,13 +127,6 @@ export function useEntrySelection(
       setEditorEpoch((value) => value + 1);
       setPreview('');
       setHistory(null);
-      api(`schedules?entryId=${encodeURIComponent(id)}`)
-        .then((schedules) => {
-          if (request === selection.current) receiveSchedules(schedules);
-        })
-        .catch((error) => {
-          if (request === selection.current) setError(error.message);
-        });
       try {
         const stored = await drafts().read(id);
         const copies = stored.filter((copy) => !matchesDraft(copy, row));

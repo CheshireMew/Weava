@@ -59,6 +59,22 @@ async function fill(text: string, value: string) {
   });
 }
 async function autosave() { await act(async () => { await vi.advanceTimersByTimeAsync(850); }); }
+it('shows offline and retrying settings until the unsynced edit reaches the server',async()=>{
+ let connected=false;
+ const online=vi.spyOn(navigator,'onLine','get').mockImplementation(()=>connected);
+ try{
+  await render(<SettingsPanel row={settings} themes={[]} panels={[]} layouts={[]} save={save} onError={onError}/>);
+  await fill('名称','离线修改');await autosave();
+  expect(save).not.toHaveBeenCalled();expect(host.querySelector('.settings-save-feedback')?.textContent).toContain('离线，有未同步修改');
+  connected=true;await act(async()=>window.dispatchEvent(new Event('online')));await autosave();
+  expect(save).toHaveBeenCalledOnce();expect(host.querySelector('.settings-save-feedback')).toBeNull();
+  save.mockRejectedValueOnce(Object.assign(new Error('网络中断'),{status:0}));
+  await fill('名称','重试后保存');await autosave();
+  expect(host.querySelector('.settings-save-feedback')?.textContent).toContain('连接中断，等待重试');
+  await act(async()=>vi.advanceTimersByTimeAsync(2100));
+  expect(save).toHaveBeenCalledTimes(3);expect(host.querySelector('.settings-save-feedback')).toBeNull();
+ }finally{online.mockRestore();}
+});
 
 it('keeps website edits across section switches and saves the full settings without duplicate comment controls', async () => {
   await render(<SettingsPanel row={settings} themes={[]} panels={[]} layouts={[]} save={save} onError={onError} />);

@@ -53,7 +53,7 @@ export function contentViewModels({
     busy,
     scheduleDueAt: editor.scheduleDueAt,
     setScheduleDueAt: editor.setScheduleDueAt,
-    items: state?.schedules ?? [],
+    items: editor.schedules,
     setError,
     create: commands.schedule,
     cancel: (id, revision) => commands.changeSchedule('cancel', id, revision),
@@ -102,6 +102,9 @@ export function contentViewModels({
   };
   const {
     libraryLoading,
+    libraryError,
+    libraryRefreshing,
+    reloadLibrary,
     filter,
     setFilter,
     status,
@@ -136,6 +139,9 @@ export function contentViewModels({
     tab,
     busy:false,
     libraryLoading,
+    libraryError,
+    libraryRefreshing,
+    reloadLibrary,
     filter,
     setFilter,
     status,

@@ -2,7 +2,7 @@ import {load} from 'cheerio';
 import {createMarkdownParser} from '../../runtime-common/src/markdown.ts';
 import type {Document, Block} from '@weava/contracts';
 const parser = createMarkdownParser();
-export const htmlSearchText = (html: string) => {const document = load(html, null, false); document('script,style,[data-copy-code]').remove(); return document.root().text();};
+export const htmlSearchText = (html: string) => {const document = load(html, null, false); document('script,style,[hidden],[aria-hidden="true"],[data-copy-code],.video-error,[data-video-retry]').remove(); return document.root().text();};
 export function documentText(document: Document): string {
   if (document.format === 'html') return htmlSearchText(document.source);
   if (document.format === 'markdown') return htmlSearchText(parser.render(document.source));

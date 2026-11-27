@@ -1,5 +1,5 @@
 import type { PublishedEntry, Release } from '@weava/contracts';
-import { composeMetadata } from '@weava/core';
+import { composeMetadata } from '@weava/core/seo';
 import { contextFor, features, siteExtension, siteRenderer } from './runtime.ts';
 export async function customPageResponse(
   request: Request,

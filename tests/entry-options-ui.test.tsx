@@ -38,6 +38,7 @@ function model() {
   const record = { id: 'article', revision: 7, value: entrySchema.parse({ id: 'article', kind: 'content', path: '/article/', title: '已有文章', author: '作者', indexable: false, termIds: { categories: [], tags: ['tag-1'] }, tags: ['旧标签'] }) };
   const current = { record, session: { record }, state: { domain:'https://example.com', authors:['已用作者'], types: [{ id: 'post', value: { id: 'post', label: '文章', fields: [] } }], terms: [{ id: 'category-1', revision: 4, value: { id: 'category-1', kind: 'category', label: '写作', slug: 'writing' } }, { id: 'tag-1', revision: 5, value: { id: 'tag-1', kind: 'tag', label: '旧标签', slug: 'old' } }], schedules: [], layouts: [], entries: [] },
     update: vi.fn(), setError: vi.fn(), busy: false, dirty: false, saving: false, scheduleDueAt: '', setScheduleDueAt: vi.fn(), persist: vi.fn(async () => record), refresh: vi.fn(async () => {}), notify: vi.fn(), select: vi.fn(),
+    refreshSchedules: vi.fn(async () => []),
   } as any;
   const commands=contentCommands({editor:current,library:{} as any,refresh:current.refresh,notify:current.notify});
   current.schedule={record,busy:false,get scheduleDueAt(){return current.scheduleDueAt;},setScheduleDueAt:current.setScheduleDueAt,items:current.state.schedules,setError:current.setError,create:commands.schedule,cancel:(id:string,revision:number)=>commands.changeSchedule('cancel',id,revision),retry:(id:string,revision:number)=>commands.changeSchedule('retry',id,revision)};
@@ -186,6 +187,7 @@ it('keeps scheduling tied to the saved revision after moving it into publication
   expect(current.persist).toHaveBeenCalledTimes(1);
   expect(mocks.api).toHaveBeenCalledWith('schedule', { id: 'article', revision: 7, dueAt: zonedDateTime(current.scheduleDueAt,'Asia/Shanghai') });
   expect(current.setScheduleDueAt).toHaveBeenCalledWith('');
+  expect(current.refreshSchedules).toHaveBeenCalledTimes(1);
   expect(current.notify).toHaveBeenCalledWith('定时发布已安排');
 });
 it('groups secondary settings and removes the indexing checkbox without resetting existing data', async () => {

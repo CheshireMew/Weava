@@ -13,7 +13,7 @@ function server() {
   };
   const site = { authenticate: (token: string) => token === 'owner-session', cliToken: () => 'cli', ownerExists: () => true,
     login: vi.fn(async () => 'owner-session'), logout: vi.fn(), visibleRelease: () => ({ entries: [{ path: '/', visibility: 'public' }] }) };
-  const collect = vi.fn(() => ({ accepted: 1 }));
+  const collect = vi.fn((_value:any, _agent:string, _allowed:Set<string>) => ({ accepted: 1 }));
   const services = { site, analytics: { collect }, engagement: {} } as any;
   const context = () => {
     const url = new URL('https://example.test/api/v1/analytics');
@@ -33,6 +33,22 @@ it('counts ordinary visitors and automatically excludes the owner through login 
   await s.handlers.logout({} as any, s.context());
   expect(await (await publicApi(s.services, s.context(), 'v1/analytics'))!.json()).toEqual({ accepted: 0 });
   expect(s.collect).not.toHaveBeenCalled();
+});
+it('reuses published analytics paths while following newly discovered and evicted custom routes',async()=>{
+ const s=server();let reads=0,custom=['/custom/','/article/'];
+ let release:any={entries:[{get path(){reads++;return '/article/';},visibility:'public'},{path:'/private/',visibility:'private'}]};
+ s.services.site.visibleRelease=()=>release;
+ s.services.siteRenderer=Promise.resolve({publicPaths:()=>custom});
+ await publicApi(s.services,s.context(),'v1/analytics');
+ const first=s.collect.mock.calls.at(-1)![2] as Set<string>;
+ expect([...first].sort()).toEqual(['/article/','/custom/']);
+ await publicApi(s.services,s.context(),'v1/analytics');expect(reads).toBe(1);
+ custom=['/discovered/'];await publicApi(s.services,s.context(),'v1/analytics');
+ const discovered=s.collect.mock.calls.at(-1)![2] as Set<string>;
+ expect(discovered.has('/discovered/')).toBe(true);expect(discovered.has('/custom/')).toBe(false);expect(discovered.has('/article/')).toBe(true);expect(reads).toBe(1);
+ release={entries:[{path:'/replacement/',visibility:'public'}]};
+ await publicApi(s.services,s.context(),'v1/analytics');
+ expect([...s.collect.mock.calls.at(-1)![2] as Set<string>].sort()).toEqual(['/discovered/','/replacement/']);
 });
 
 it('marks existing owner sessions and rejects their events even before the preference is saved', async () => {
@@ -62,7 +78,7 @@ function browser(cookies: Map<string, string>) {
     location: { pathname: '/', search: '', origin: 'https://example.test' },
     navigator: { language: 'zh-CN', maxTouchPoints: 0 }, scrollY: 0, innerHeight: 900,
     document: { visibilityState: 'visible', referrer: '', body: { dataset: {} }, documentElement: { scrollHeight: 1200 },
-      get cookie() { return [...cookies].map(([name, value]) => name + '=' + value).join('; '); }, addEventListener: () => {} },
+      get cookie() { return [...cookies].map(([name, value]) => name + '=' + value).join('; '); }, querySelector: () => null, addEventListener: () => {} },
     setInterval: (callback: () => void) => { tick = callback; }, setTimeout: () => {},
   });
   return { fetch, sessionStorage, tick: () => tick(), leave: () => events.dispatchEvent(new Event('pagehide')) };

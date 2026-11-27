@@ -12,6 +12,7 @@ import type { Site } from './site.ts';
 
 import { inside } from '../../runtime-common/src/paths.ts';
 import { pageMetadata } from './seo.ts';
+import {remoteMediaResponse} from './remote-media-response.ts';
 
 const identifier = z.string().regex(/^[a-z][a-z0-9-]*$/);
 export const extensionManifestSchema = z.object({
@@ -108,6 +109,7 @@ export async function loadExtensions(
         renderBlocks,
         pageMetadata,
         metadataHead,
+        remoteMediaResponse,
         queryEntries,
         z,
         ...services,

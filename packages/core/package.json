@@ -3,5 +3,21 @@
   "version": "0.2.0",
   "type": "module",
   "license": "AGPL-3.0-only",
-  "exports": "./src/index.ts"
+  "exports": {
+    ".": "./src/index.ts",
+    "./analytics": "./src/api/analytics.ts",
+    "./content": "./src/api/content.ts",
+    "./engagement": "./src/api/engagement.ts",
+    "./extensions": "./src/api/extensions.ts",
+    "./http": "./src/api/http.ts",
+    "./importing": "./src/api/importing.ts",
+    "./media": "./src/api/media.ts",
+    "./operations": "./src/api/operations.ts",
+    "./publication": "./src/api/publication.ts",
+    "./render": "./src/api/render.ts",
+    "./runtime": "./src/api/runtime.ts",
+    "./seo": "./src/api/seo.ts",
+    "./site": "./src/api/site.ts",
+    "./http-runtime": "./src/api/http-runtime.ts"
+  }
 }

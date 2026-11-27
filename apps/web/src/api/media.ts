@@ -1,23 +1,16 @@
-import { archiveMedia, queryMedia, saveMediaMetadata, stageMedia } from '@weava/core';
-import { mediaVariants } from '../../../../packages/core/src/image-variants.ts';
-import { mediaRecords, queueMediaOptimization } from '../../../../packages/core/src/media.ts';
+import { archiveMedia, queryMedia, saveMediaMetadata, stageMedia } from '@weava/core/media';
+import { mediaVariants } from '@weava/core/media';
+import { mediaRecords, queueMediaOptimization } from '@weava/core/media';
 
-import { mediaGroups, moveMedia, saveMediaGroup } from '@weava/core';
+import { mediaGroups, moveMedia, saveMediaGroup } from '@weava/core/media';
 
-import { imagePresets, saveImagePreset } from '@weava/core';
+import { imagePresets, saveImagePreset } from '@weava/core/media';
 
-import {
-  beginMediaUpload,
-  finishMediaUpload,
-  mediaUploadStatus,
-  receiveMediaChunk,
-  receiveMediaFile,
-} from '../../../../packages/core/src/media-upload.ts';
-import { cancelUpload } from '../../../../packages/core/src/temporary-files.ts';
+import { beginMediaUpload, finishMediaUpload, mediaUploadStatus, receiveMediaChunk, receiveMediaFile } from '@weava/core/media';
+import { cancelUpload } from '@weava/core/operations';
 import type { AdminHandlers, ApiServices } from './types.ts';
-import {previewMediaReplacement,applyMediaReplacement} from '../../../../packages/core/src/media-replacement.ts';
-import {uploadLimits} from '../../../../packages/core/src/media-upload-policy.ts';
-import {deleteMedia} from '../../../../packages/core/src/media-deletion.ts';
+import { previewMediaReplacement, applyMediaReplacement } from '@weava/core/media';
+import { uploadLimits } from '@weava/core/media';
 export function mediaHandlers(services: Pick<ApiServices, 'site' | 'jobs'>) {
   const { site, jobs } = services;
   const execute = (operation: string, payload: any, key?: string) =>
@@ -67,7 +60,7 @@ export function mediaHandlers(services: Pick<ApiServices, 'site' | 'jobs'>) {
       return archiveMedia(site, data.items, !!data.archived);
     },
     previewMediaDeletion: async ({query}) => jobs.query('media-delete-preview', {id: query.id}),
-    deleteMedia: async ({body}) => deleteMedia(site, body.id, body.revision),
+    deleteMedia: async ({body}) => jobs.query('media-delete', body),
     cropMedia: async ({ body: data }, context) => {
       const { request } = context;
       return await execute('media-edit', data, request.headers.get('Idempotency-Key') ?? undefined);

@@ -9,11 +9,19 @@ import {siteStamp,publicInventory} from '../packages/manager/src/public-inventor
 import {onlineWorkspace} from '../packages/manager/src/operations.ts';
 import {saveInstallation,hash} from '../packages/manager/src/state.ts';
 import {publicProgramFingerprint} from '../packages/manager/src/upgrade.ts';
+import {listenHttp} from './fixtures/http-listener.ts';
 const base=process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tasks/seo-upgrade-20261105';
 const domain='https://blog.example';
 const html=(extra='')=>`<!doctype html><html><head><title>文章</title><meta name="description" content="摘要"><link rel="canonical" href="${domain}/post/"><meta name="robots" content="index,follow"><script type="application/ld+json">{"@type":"Article","headline":"文章"}</script>${extra}</head><body><main><h1>文章</h1><article>原始正文</article><a href="?page=2">下一页</a><img src="/media/cover.png"></main><section id="comments">会变化的评论</section></body></html>`;
 function snapshot(value:string){return {version:1,domain,createdAt:'now',pages:{'/post/':analyzePage(value,200,new Headers({'content-type':'text/html'}),domain,'/post/').page},sitemaps:{'/sitemap.xml':{status:200,urls:[domain+'/post/']}},robots:{status:200,text:'User-agent: *\nDisallow: /admin/'},resources:{'/media/cover.png':200}} as SeoSnapshot;}
 describe('SEO protection during upgrades',()=>{
+ it('rejects a stylesheet served as a successful HTML fallback',async()=>{
+  const server=createServer((req,res)=>{if(req.url==='/robots.txt'||req.url==='/sitemap.xml'){res.writeHead(404);return res.end();}res.setHeader('Content-Type','text/html');res.end(req.url==='/'?'<html><link rel="stylesheet" href="/missing.css"><main>Home</main></html>':'<html>Not found</html>');});await listenHttp(server);try{const after=await captureSeo({origin:'http://127.0.0.1:'+(server.address() as any).port,domain,paths:[]});expect(after.resources['/missing.css']).toBe(200);expect(compareSeo({...after,resourceErrors:{}},after).differences).toEqual([expect.objectContaining({field:'resource-type',path:'/missing.css'})]);}finally{await new Promise<void>(r=>server.close(()=>r()));}
+ });
+ it('checks scripts, styles, videos and captions, falls back from rejected HEAD, and rejects newly broken dependencies',async()=>{
+  const seen:string[]=[],server=createServer((req,res)=>{seen.push(req.method+' '+req.url);if(req.url==='/robots.txt')return res.end('User-agent: *');if(req.url==='/sitemap.xml'){res.writeHead(404);return res.end();}if(req.url==='/'||req.url==='/post/'){res.setHeader('Content-Type','text/html');return res.end('<html><head><script src="/assets/app.js"></script><link rel="stylesheet" href="/assets/theme.css"></head><main><video src="/stream/clip"><source src="/stream/alternate"><track src="/captions/clip.vtt"></video></main></html>');}if(req.url==='/assets/app.js'&&req.method==='HEAD'){res.writeHead(404);return res.end();}if(req.url==='/assets/theme.css'){res.writeHead(404);return res.end();}if(req.method==='GET')expect(req.headers.range).toBe('bytes=0-0');res.setHeader('Content-Type',req.url?.startsWith('/stream/')?'video/mp4':'text/javascript');res.end('x');});
+  await listenHttp(server);try{const result=await captureSeo({origin:'http://127.0.0.1:'+(server.address() as any).port,domain,paths:['/post/']});expect(result.resources).toMatchObject({'/assets/app.js':200,'/assets/theme.css':404,'/stream/clip':200,'/stream/alternate':200,'/captions/clip.vtt':200});expect(seen).toContain('GET /assets/app.js');expect(compareSeo({...result,resources:{}},result).differences).toEqual([expect.objectContaining({path:'/assets/theme.css',field:'resource-status'})]);}finally{await new Promise<void>(r=>server.close(()=>r()));}
+ });
  it('distinguishes public render and schema changes from admin or manager changes',()=>{
   const p={manifest:{schemaVersion:15,files:[{path:'web/server/page.mjs',hash:'page'},{path:'runtime/manager.mjs',hash:'manager'},{path:'admin/index.html',hash:'admin'}]}};
   const before=publicProgramFingerprint(p);p.manifest.files[1].hash='new manager';p.manifest.files[2].hash='new admin';expect(publicProgramFingerprint(p)).toBe(before);
@@ -35,7 +43,7 @@ describe('SEO protection during upgrades',()=>{
    if(path==='/media/cover.png'){res.writeHead(broken?404:200,{'content-type':'image/png'});return res.end();}
    if(path==='/static/missing.png'){res.writeHead(404);return res.end();}
    res.setHeader('content-type','text/html');res.end('<html><title>Home</title><main><a href="/unselected/">Article</a><img src="/media/cover.png"></main></html>');
-  });await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  });await listenHttp(server);
   try{
    const options={origin:'http://127.0.0.1:'+(server.address() as any).port,domain,paths:['/','/old/','/旧地址/','/static/中文图片.png','/static/missing.png'],discovery:'selected' as const};
    const expected=activationSnapshot(await captureSeo(options),options.paths,[]);visited.length=0;
@@ -52,7 +60,7 @@ describe('SEO protection during upgrades',()=>{
    if(request.method==='HEAD'){requested.push(request.url!);response.writeHead(request.url==='/_site/'+build+'/logo.png'&&!missing?200:404);return response.end();}
    if(['/robots.txt','/sitemap.xml'].includes(request.url!)){response.writeHead(404);return response.end();}
    response.setHeader('content-type','text/html');response.end('<html><main><h1>Page</h1><img src="/_site/'+build+'/logo.png"></main></html>');
-  });await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  });await listenHttp(server);
   try{
    const options={origin:'http://127.0.0.1:'+(server.address() as any).port,domain,paths:['/']},before=await captureSeo(options);
    build='two';const changedBuild=await captureSeo({...options,seed:before});expect(compareSeo(before,changedBuild).passed).toBe(true);
@@ -80,7 +88,7 @@ describe('SEO protection during upgrades',()=>{
     response.writeHead(path==='/persistent.png'||count===1?502:200);return response.end();
    }
    response.setHeader('content-type','text/html');response.end('<html><main><h1>Page</h1><img src="/transient.png"><img src="/persistent.png"></main></html>');
-  });await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  });await listenHttp(server);
   try{
    const result=await captureSeo({origin:'http://127.0.0.1:'+(server.address() as any).port,domain,paths:['/']});
    expect(result.resources['/transient.png']).toBe(200);expect(calls.get('/transient.png')).toBe(2);
@@ -116,7 +124,7 @@ describe('SEO protection during upgrades',()=>{
    if(request.url==='/old/'){response.writeHead(301,{Location:'/post/'});return response.end();}
    if(request.url?.startsWith('/media/'))return response.end('image');
    response.setHeader('content-type','text/html');response.end(html());
-  });await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
+  });await listenHttp(server);
   try{const origin='http://127.0.0.1:'+(server.address() as any).port,result=await captureSeo({origin,domain,paths:['/post/'],redirects:['/old/']});expect(result.pages['/post/?page=2'].status).toBe(200);expect(result.pages['/old/'].status).toBe(301);expect(visited.has('/media/cover.png')).toBe(true);await expect(captureSeo({origin,domain,paths:[],headers:{Cookie:'owner'}})).rejects.toThrow(/匿名/);}
   finally{await new Promise<void>(r=>server.close(()=>r()));}
  });
@@ -124,7 +132,11 @@ describe('SEO protection during upgrades',()=>{
   const root=join(base,'snapshot-'+randomUUID()),site=new Site(join(root,'site')),home=join(root,'installation');mkdirSync(home,{recursive:true});
   saveInstallation(home,{version:1,id:randomUUID(),node:process.execPath,sitesRoot:root,backupRoot:join(root,'work'),programs:{},sites:{}});
   writeFileSync(join(site.root,'site.json'),JSON.stringify({version:2,id:'example',port:4900,features:[],template:'blank'}));writeFileSync(join(site.root,'program.json'),'{}');
+  mkdirSync(join(site.root,'public'),{recursive:true});writeFileSync(join(site.root,'public/hero.svg'),'<svg/>');
   const before=siteStamp(site.root),workspace=await onlineWorkspace(home,site.root,{root:'program',manifest:{id:'target'},manifestHash:hash('target')});expect(workspace.stamp).toBe(before);
+  expect(readFileSync(join(workspace.root,'public/hero.svg'),'utf8')).toBe('<svg/>');
+  writeFileSync(join(site.root,'public/hero.svg'),'<svg>changed</svg>');expect(siteStamp(site.root)).not.toBe(before);
+  writeFileSync(join(site.root,'public/hero.svg'),'<svg/>');expect(siteStamp(site.root)).toBe(before);
   site.store.setState('last-visit','now');expect(siteStamp(site.root)).toBe(before);
   mkdirSync(join(site.root,'extensions/state'),{recursive:true});writeFileSync(join(site.root,'extensions/state/quotes.json'),'{"price":1}');expect(siteStamp(site.root)).toBe(before);
   writeFileSync(join(site.root,'extensions/state/quotes.json'),'{"price":2}');expect(siteStamp(site.root)).toBe(before);
@@ -134,7 +146,7 @@ describe('SEO protection during upgrades',()=>{
  });
  it('allows only declared temporary random redirects to existing public targets',async()=>{
   let destination='/one/',status=302;
-  const server=createServer((request,response)=>{if(request.url==='/random/'){response.writeHead(status,{Location:destination});return response.end();}if(['/robots.txt','/sitemap.xml'].includes(request.url!)){response.writeHead(404);return response.end();}response.setHeader('content-type','text/html');response.end('<html><h1>文章</h1></html>');});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
+  const server=createServer((request,response)=>{if(request.url==='/random/'){response.writeHead(status,{Location:destination});return response.end();}if(['/robots.txt','/sitemap.xml'].includes(request.url!)){response.writeHead(404);return response.end();}response.setHeader('content-type','text/html');response.end('<html><h1>文章</h1></html>');});await listenHttp(server);
   try{const options={origin:'http://127.0.0.1:'+(server.address() as any).port,domain,paths:['/one/','/two/'],dynamicRedirects:{'/random/':{status:302,targets:[domain+'/one/',domain+'/two/']}}};
    const before=await captureSeo(options);destination='/two/';const after=await captureSeo(options);expect(compareSeo(before,after).passed).toBe(true);
    destination='https://unapproved.example/';expect(compareSeo(before,await captureSeo(options)).passed).toBe(false);

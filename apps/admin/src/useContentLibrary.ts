@@ -3,6 +3,7 @@ import type { ContentPage, ContentWorkspaceData, EntryRecord } from './content-m
 import { useAdminQuery } from './useAdminQuery.ts';
 import { useDebouncedValue } from './useDebouncedValue.ts';
 import { isNoteType } from '@weava/contracts';
+import { adminQueries } from './query-cache.ts';
 interface LibraryView {
   filter: string;
   status: string;
@@ -31,7 +32,7 @@ export function useContentLibrary(
   const setFilter = (value: React.SetStateAction<string>) => change('filter', value);
   const setStatus = (value: React.SetStateAction<string>) => change('status', value);
   const setVisibility = (value: React.SetStateAction<string>) => change('visibility', value);
-  const setLibraryPage = (value: React.SetStateAction<number>) => change('page', value);
+  const setLibraryPage = useCallback((value: React.SetStateAction<number>) => change('page', value), [change]);
   const setLibraryType = (value: React.SetStateAction<string>) => change('type', value);
   const setLibrarySort = (value: React.SetStateAction<string>) => change('sort', value);
   const setFieldFilters = (value: React.SetStateAction<Record<string, string>>) => change('fields', value);
@@ -67,7 +68,22 @@ export function useContentLibrary(
     !!state &&
     ['content', 'notes'].includes(tab) &&
     (!state.features || state.features.includes('content'));
-  const query = useAdminQuery<ContentPage>(enabled ? `entries/query?${params}` : null);
+  const path = `entries/query?${params}`;
+  const query = useAdminQuery<ContentPage>(enabled ? path : null);
+  const recoveringPage = !!query.data && libraryPage > Math.max(1, query.data.pages) && !query.error;
+  useEffect(() => {
+    if (!enabled || !recoveringPage || query.pending) return;
+    let active = true;
+    // Revalidate the selected page before retiring it, including a cached empty page.
+    void query.refresh(false).then(result => {
+      if (!active || !result || libraryPage <= Math.max(1, result.pages)) return;
+      const lastPage = Math.max(1, result.pages), replacement = new URLSearchParams(path.split('?')[1]);
+      replacement.set('page', String(lastPage));
+      adminQueries.invalidate(false, key => key === `entries/query?${replacement}`);
+      setLibraryPage(lastPage);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [enabled, recoveringPage, query.pending, query.data, query.refresh, libraryPage, path, setLibraryPage]);
   const [local, setLocal] = useState<{
     key: string;
     source: ContentPage | undefined;
@@ -126,7 +142,10 @@ export function useContentLibrary(
   }
   return {
     receiveEntry,
-    libraryLoading: query.loading && query.data === undefined,
+    libraryLoading: query.loading && query.data === undefined || recoveringPage,
+    libraryError: query.error,
+    libraryRefreshing: query.pending,
+    reloadLibrary: query.refresh,
     filter,
     setFilter,
     status,

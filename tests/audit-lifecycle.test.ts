@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { writeFileSync, existsSync } from 'node:fs';
 import { Site, Analytics, SCHEMA_VERSION, assertOffline, assertServiceStopped, createBackup, restoreBackup, withInstanceMaintenance, maintenanceEnvironment } from '@weava/core';
+import {legacyStorage} from './fixtures/legacy-storage.ts';
 
 const base = 'D:/Tools/cache/weava/tests/audit-lifecycle-' + Date.now();
 async function holdWriter(root: string) {
@@ -117,7 +118,7 @@ it('WVA-02 keeps a real worker alive across web connection restart, refuses rest
 
 it('WVA-02 schema upgrade excludes another open writer and releases a failed constructor before retry', () => {
   const root=join(base,'schema-upgrade'), writer=new Site(root);
-  writer.store.raw.exec('DELETE FROM schema_migrations WHERE version>=4');
+  legacyStorage(writer.store.raw,3);
   try { expect(()=>new Site(root,{mode:'migrate'})).toThrow(/占用/); } finally { writer.close(); }
   const upgraded=new Site(root,{mode:'migrate'});
   try { expect(upgraded.store.raw.prepare('SELECT MAX(version) v FROM schema_migrations').get()).toEqual({v:SCHEMA_VERSION}); }

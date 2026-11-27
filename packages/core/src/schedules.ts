@@ -261,7 +261,7 @@ export async function runSchedulesAsync(
 }
 /** The live site's timer only selects and queues work. Preparation runs in the managed worker. */
 export function queueScheduledPublications(
-  site: Site,
+  site: Pick<Site, 'store'>,
   jobs: Pick<JobRunner, 'enqueue'>,
   clock = Date.now(),
 ) {

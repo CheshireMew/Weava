@@ -1,5 +1,6 @@
 import {queryAnalyticsReport} from './analytics-query.ts';
 import type Database from 'better-sqlite3';
+import type { EntryPathSource } from './entry-paths.ts';
 import {WeavaError} from '../../contracts/src/errors.ts';
 
 
@@ -8,33 +9,10 @@ import {wordpressVisitor} from './analytics-wordpress.ts';
 import {dayInZone,dayStart,shiftDay,validDay} from './analytics-dates.ts';
 export {dayInZone,dayStart,shiftDay} from './analytics-dates.ts';
 export {realtimeReport} from './analytics-realtime.ts';
-import {decorate,visitorId} from './analytics-events.ts';
-const sessionId = (e: any) => JSON.stringify([visitorId(e), e.session || e.id]);
-const byViews = (a: any, b: any) =>
-  b.views - a.views ||
-  String(a.path || a.name || a.host || '').localeCompare(String(b.path || b.name || b.host || ''));
+import {decorate} from './analytics-events.ts';
 const joined = `SELECT e.*,c.country,c.browser,c.os,c.device,c.model,c.language,c.channel,c.engine,c.source,c.medium,c.campaign,
   COALESCE(a.active_ms,0) active_ms,COALESCE(a.scroll,0) scroll,a.last_seen,COALESCE(a.closed,0) closed FROM events e
   LEFT JOIN event_context c ON c.event_id=e.id LEFT JOIN page_activity a ON a.view_id=e.id`;
-function summary(events: any[]) {
-  const views = events.filter((e) => e.kind === 'view');
-  return {
-    views: views.length,
-    visitors: new Set(views.map(visitorId)).size,
-    sessions: new Set(views.map(sessionId)).size,
-    clicks: events.filter((e) => e.kind === 'click').length,
-  };
-}
-function viewSessions(views: any[]) {
-  const grouped = new Map<string, any[]>();
-  for (const view of views) {
-    const key = sessionId(view);
-    const rows = grouped.get(key) || [];
-    rows.push(view);
-    grouped.set(key, rows);
-  }
-  return grouped;
-}
 export function analyticsReport(db: Database.Database, params: URLSearchParams, timezone: string, clock = Date.now()) {
   return queryAnalyticsReport(db,params,timezone,clock);
 }
@@ -43,13 +21,14 @@ export function visitorReport(
   id: string,
   params: URLSearchParams,
   timezone: string,
+  entryPaths: EntryPathSource = () => [],
 ) {
   if (!id || id.length > 200) throw new WeavaError('访客编号无效。');
   const today = dayInZone(new Date(), timezone),
     start = params.get('start') || shiftDay(today, -29),
     end = params.get('end') || today;
   if (!validDay(start) || !validDay(end) || start > end) throw new WeavaError('日期范围无效。');
-  const imported = wordpressVisitor(db, id, new URLSearchParams({ ...Object.fromEntries(params), start, end }), timezone);
+  const imported = wordpressVisitor(db, id, new URLSearchParams({ ...Object.fromEntries(params), start, end }), timezone, entryPaths);
   if (imported) return imported;
   const suppliedPage = Number(params.get('page'));
   const page = Number.isSafeInteger(suppliedPage)

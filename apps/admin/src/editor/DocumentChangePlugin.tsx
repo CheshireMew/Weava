@@ -5,6 +5,18 @@ import type {Document} from '@weava/contracts';
 import {exportMarkdown} from './transformers.tsx';
 import {usePendingEditWork} from '../EditSessions.tsx';
 
+// Inspect the seed once, stopping at the limit. Input updates never serialize or
+// traverse a Lexical tree merely to choose the batching policy.
+function largeSource(source:Document['source']){
+  let size=0;const pending:unknown[]=[source];
+  while(pending.length&&size<=40000){
+    const value=pending.pop();
+    if(typeof value==='string')size+=value.length;
+    else if(value&&typeof value==='object')for(const [key,item]of Object.entries(value)){size+=key.length+4;pending.push(item);}
+  }
+  return size>40000;
+}
+
 /** Focus, selection and normalization do not create authored revisions. */
 export function DocumentChangePlugin({value,seed, editing, outputFormat, onChange,flushSnapshot}: {
   value: Document;seed:Document; editing: RefObject<boolean>; outputFormat: 'lexical' | 'markdown'; onChange: (document: Document) => void;flushSnapshot?:RefObject<()=>void>;
@@ -15,6 +27,7 @@ export function DocumentChangePlugin({value,seed, editing, outputFormat, onChang
   usePendingEditWork(()=>{if(!pending.current)return null;flush.current();return Promise.resolve();});
   useEffect(() => {
     const original = latest.current.value;
+    const large=largeSource(original.source);
     const read = (state: EditorState): Document => outputFormat === 'markdown'
       ? state.read(() => ({version: 1, format: 'markdown', source: exportMarkdown()}))
       : {version: 1, format: 'lexical', source: state.toJSON() as any};
@@ -33,8 +46,9 @@ export function DocumentChangePlugin({value,seed, editing, outputFormat, onChang
       if (!dirtyElements.size && !dirtyLeaves.size) return;
       if(!editing.current){initial=editorState;baseline=undefined;return;}
       pending.current=editorState;
-      // Large typing stays inside Lexical; explicit actions/navigation flush the latest snapshot.
-      if(typeof original.source==='string'&&original.source.length>40000&&editor.getRootElement()?.contains(document.activeElement)){
+      // Large typing stays inside Lexical in both document formats.
+      // Explicit actions/navigation still flush the exact pending editor state.
+      if(large&&editor.getRootElement()?.contains(document.activeElement)){
         clearTimeout(timer);timer=setTimeout(publish,150);
       }else publish();
     });

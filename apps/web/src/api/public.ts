@@ -1,16 +1,39 @@
-import { queryPublished, contentQuery } from '@weava/core';
-import { publishedMetadata } from '../../../../packages/core/src/release-reader.ts';
+import { queryPublished, contentQuery } from '@weava/core/content';
+import { publishedMetadata } from '@weava/core/publication';
 import { WeavaError as DomainError, supportsDiscussion } from '@weava/contracts';
 
-import { readJsonBody } from '@weava/core';
+import { readJsonBody } from '@weava/core/http';
 
 import { randomBytes } from 'node:crypto';
 
 import type { ApiServices, AdminContext } from './types.ts';
 import { json } from './transport.ts';
-import { assertJsonRequest, assertRequestOrigin } from '../../../../packages/core/src/request-safety.ts';
+import { assertJsonRequest, assertRequestOrigin } from '@weava/core/http';
+import type { Release } from '@weava/contracts';
+import type { SiteRenderer } from '@weava/core/site';
+
+const emptyRelease = {};
+const analyticsPaths = new WeakMap<object, { renderer: SiteRenderer | null | undefined; base: Set<string>; paths: Set<string>; custom: Set<string> }>();
+function allowedAnalyticsPaths(release: Release | null, renderer: SiteRenderer | null | undefined) {
+  const key = release ?? emptyRelease;
+  let cached = analyticsPaths.get(key);
+  if (!cached || cached.renderer !== renderer) {
+    const base = cached?.base ?? new Set(release?.entries.filter(entry => entry.visibility !== 'private').map(entry => entry.path) ?? []);
+    cached = { renderer, base, paths: renderer ? new Set(base) : base, custom: new Set() };
+    analyticsPaths.set(key, cached);
+  }
+  // Custom routes are discovered during rendering and may change independently
+  // of publication. Reconcile only that bounded list, never the article catalog.
+  if (renderer) {
+    const custom = new Set(renderer.publicPaths());
+    for (const path of cached.custom) if (!custom.has(path) && !cached.base.has(path)) cached.paths.delete(path);
+    for (const path of custom) cached.paths.add(path);
+    cached.custom = custom;
+  }
+  return cached.paths;
+}
 export async function publicApi(
-  services: Pick<ApiServices, 'site' | 'analytics' | 'engagement'> & {siteRenderer?:Promise<import('../../../../packages/core/src/site-render.ts').SiteRenderer|null>},
+  services: Pick<ApiServices, 'site' | 'analytics' | 'engagement'> & {siteRenderer?:Promise<import('@weava/core/site').SiteRenderer|null>},
   context: AdminContext,
   route: string,
 ) {
@@ -94,12 +117,7 @@ export async function publicApi(
       analytics.collect(
         await readJsonBody(request, 131072),
         request.headers.get('user-agent') ?? '',
-        new Set(
-          [...(site
-            .visibleRelease()
-            ?.entries.filter((e) => e.visibility !== 'private')
-            .map((e) => e.path) ?? []),...((await services.siteRenderer)?.publicPaths()??[])],
-        ),
+        allowedAnalyticsPaths(site.visibleRelease(), await services.siteRenderer),
         { ip, origin: url.origin, language: request.headers.get('accept-language') || '' },
       ),
     );

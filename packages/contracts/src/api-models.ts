@@ -48,7 +48,9 @@ export const planDefinition = publicationPlanSchema;
 export const planValue = publicationPlanValueSchema;
 export const scheduleValue = z.object({ id,entryId:id,entryRevision:revision,dueAt:z.string(),status:z.enum(['scheduled','running','failed','complete','cancelled']),attempts:z.number(),createdAt:z.string(),completedAt:z.string().optional(),releaseId:z.string().optional(),error:z.string().optional() });
 export const focalPoint = z.object({ x:z.number().min(0).max(100),y:z.number().min(0).max(100) });
-export const mediaValue = z.looseObject({ id:z.string().optional(),name:z.string(),url:z.string(),bytes:z.number(),createdAt:z.string(),alt:z.string().optional(),caption:z.string().optional(),archived:z.boolean().optional(),groupId:z.string().nullable().optional(),focalPoint:focalPoint.optional(),width:z.number().optional(),height:z.number().optional(),parentId:z.string().optional(),derivatives:z.array(z.object({ url:z.string(),width:z.number(),height:z.number().optional(),bytes:z.number().optional() })).optional() });
+// Imported media can predate creation-date tracking. Preserve that unknown date
+// rather than rejecting the whole library or inventing a creation timestamp.
+export const mediaValue = z.looseObject({ id:z.string().optional(),name:z.string(),url:z.string(),bytes:z.number(),createdAt:z.string().optional(),alt:z.string().optional(),caption:z.string().optional(),archived:z.boolean().optional(),groupId:z.string().nullable().optional(),focalPoint:focalPoint.optional(),width:z.number().optional(),height:z.number().optional(),parentId:z.string().optional(),derivatives:z.array(z.object({ url:z.string(),width:z.number(),height:z.number().optional(),bytes:z.number().optional() })).optional() });
 export const mediaRecord = record(mediaValue.extend({ optimization:z.object({status:z.enum(['pending','complete','skipped','failed']),error:z.string().optional()}).optional() }));
 export const variantRecord = record(z.object({ id,parentId:id,url:z.string(),width:z.number(),height:z.number(),bytes:z.number(),spec:imageSpecSchema,focalPoint,createdAt:z.string() }));
 export {commentSchema} from './engagement.ts';

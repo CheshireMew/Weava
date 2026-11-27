@@ -1,14 +1,30 @@
 import { WeavaError, type Entry } from '@weava/contracts';
 import type { Storage } from './storage.ts';
 import { queryDraftCatalog, queryReferenceCatalog } from './content-catalog.ts';
+import { queryEntryPaths } from './entry-paths.ts';
 type AuthoringScope = 'content-view' | 'creation-template' | 'writing-snippet';
 
 /** Content records and indexes share one persistence boundary. */
 export class EntryRepository {
   constructor(private store: Storage) {}
+  read<T>(action: () => T): T {
+    return this.store.raw.inTransaction ? action() : this.store.raw.transaction(action).deferred();
+  }
   get(id: string) {
     return this.store.get('entry', id);
   }
+  labels(ids: readonly string[]) {
+    return this.read(() => {
+      const result = new Map<string, { title: string; path: string }>(), unique = [...new Set(ids)];
+      for (let offset = 0; offset < unique.length; offset += 200) {
+        const batch = unique.slice(offset, offset + 200);
+        const rows = this.store.raw.prepare(`SELECT id,json_extract(summary,'$.title') title,json_extract(summary,'$.path') path FROM entry_list WHERE id IN (${batch.map(() => '?').join(',')})`).all(...batch) as { id: string; title: string; path: string }[];
+        for (const row of rows) result.set(row.id, { title: row.title ?? row.id, path: row.path ?? '' });
+      }
+      return result;
+    });
+  }
+  paths() { return queryEntryPaths(this.store.raw); }
   type(id: string) {
     return this.store.get('type', id);
   }
@@ -156,6 +172,9 @@ export class EntryRepository {
   trashed(
     input: { query?: string; kind?: 'content' | 'page'; page?: number; pageSize?: number } = {},
   ) {
+    return this.read(() => this.trashPage(input));
+  }
+  private trashPage(input: Parameters<EntryRepository['trashed']>[0] = {}) {
     const page = input.page ?? 1,
       pageSize = input.pageSize ?? 25;
     if (

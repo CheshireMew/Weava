@@ -407,5 +407,6 @@ export { siteInfoSchema } from './site-info.ts';
 export type { SiteInfo } from './site-info.ts';
 
 export * from './media-rules.ts';
+export type {RemoteMediaOptions,RemoteMediaLoader,RemoteMediaTransport} from './media-transport.ts';
 export * from './writing.ts';
 export {commentSchema,type ArticleComment} from './engagement.ts';

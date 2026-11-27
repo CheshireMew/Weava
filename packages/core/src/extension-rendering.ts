@@ -1,13 +1,14 @@
 import { WeavaError, type Entry, type Release } from '@weava/contracts';
 import type { Extension } from './extensions.ts';
 import { customEvidence, pageMetadata, type MetadataContribution } from './seo.ts';
+import { readonlyView } from './readonly-view.ts';
 export async function renderExtension(
   active: readonly Extension[],
   entry: Entry,
   release: Release,
 ) {
   for (const ext of active) {
-    const html = await ext.render?.(entry, release);
+    const html = await ext.render?.(readonlyView(entry) as Entry, readonlyView(release) as Release);
     if (html != null) return customEvidence(html, entry, release.settings.language);
   }
   return null;
@@ -22,7 +23,7 @@ export async function extensionMetadata(
   let contribution: MetadataContribution = {};
   if (entry)
     for (const ext of active) {
-      const value = await ext.metadata?.(entry, release, url);
+      const value = await ext.metadata?.(readonlyView(entry) as Entry, readonlyView(release) as Release, url);
       if (value)
         contribution = {
           ...contribution,
@@ -57,7 +58,7 @@ export async function extensionRoute(
   release: Release | null,
 ) {
   for (const ext of active) {
-    const response = await ext.route?.(request, release);
+    const response = await ext.route?.(request, release ? readonlyView(release) as Release : null);
     if (response != null) return response;
   }
   return null;

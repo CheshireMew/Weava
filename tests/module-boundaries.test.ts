@@ -5,7 +5,16 @@ const paths = new Set([
   'packages/contracts/src/index.ts',
   'packages/core/src/index.ts',
   'packages/core/src/site.ts',
+  'packages/core/src/api/site.ts',
+  'packages/crypto-migration/src/migrate.ts',
 ]);
+it.each([
+  "export * from '../../crypto-migration/src/migrate.ts';",
+  "import type {Migration} from '../../crypto-migration/src/migrate.ts';",
+  "const adapter=()=>import('../../crypto-migration/src/migrate.ts');",
+])('keeps optional migration adapters out of the core dependency graph: %s',source=>{
+  expect(()=>checkModuleSource('packages/core/src/compat.ts',source,paths)).toThrow(/依赖方向/);
+});
 it.each([
   "import type {Site} from '@weava/core';",
   "export type {Site} from '../../../packages/core/src/site.ts';",
@@ -64,4 +73,17 @@ it('allows domain services and repository-owned SQL at their respective boundari
       paths,
     ),
   ).not.toThrow();
+});
+
+it.each([
+  "import {Site} from '../../../packages/core/src/site.ts';",
+  "import type {Site} from '../../../packages/core/src/site.ts';",
+  "const load=()=>import('../../../packages/core/src/site.ts');",
+  "import {Site} from '@weava/core';",
+])('keeps web callers on the declared domain API: %s', source => {
+  expect(() => checkModuleSource('apps/web/src/example.ts', source, paths)).toThrow(/公开接口/);
+});
+it('resolves public core subpaths without exposing the underlying file layout', () => {
+  expect(checkModuleSource('apps/web/src/example.ts', "import {Site} from '@weava/core/site';", paths))
+    .toEqual(['packages/core/src/api/site.ts']);
 });

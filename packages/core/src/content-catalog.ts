@@ -21,6 +21,10 @@ export function queryDraftCatalog(
     group?: 'published' | 'scheduled' | 'draft';
   } = {},
 ) {
+  const read = () => readDraftCatalog(store, input);
+  return store.raw.inTransaction ? read() : store.raw.transaction(read).deferred();
+}
+function readDraftCatalog(store: Storage, input: Parameters<typeof queryDraftCatalog>[1] = {}) {
   const page = input.page ?? 1,
     pageSize = input.pageSize ?? 24;
   paginate([], page, pageSize);
@@ -139,6 +143,10 @@ export function queryReferenceCatalog(
     pageSize?: number;
   },
 ) {
+  const read = () => readReferenceCatalog(store, input);
+  return store.raw.inTransaction ? read() : store.raw.transaction(read).deferred();
+}
+function readReferenceCatalog(store: Storage, input: Parameters<typeof queryReferenceCatalog>[1]) {
   const field = fieldSchema.parse({
     key: 'reference',
     label: '内容引用',

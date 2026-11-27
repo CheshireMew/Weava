@@ -146,6 +146,22 @@ it('finds comments by article title, path, author or body through the single sea
     expect(result.total).toBe(1);expect(result.items.map(row=>row.id)).toEqual(['a']);expect(result.items[0].title).toBe(entry.title);
   }
 });
+it('labels a comment page from one metadata batch without reading article bodies and reflects later edits',async()=>{
+ const {db,site,entry}=fixture();indexListRecord(db,'entry',entry.id,entry,1,'');
+ site.entryStore.get=()=>{throw new Error('Comment labels must not read an article body');};
+ const insert=db.prepare('INSERT INTO article_comments VALUES(?,?,?,?,?,?,?,?,?)');
+ for(let i=0;i<30;i++)insert.run('comment-'+i,i===29?'missing':entry.id,'r'+i,'net','client-'+i,'Reader','Comment','visible','2026-11-01T01:00:00Z');
+ let batches=0;const labels=site.entryStore.labels.bind(site.entryStore);
+ site.entryStore.labels=(ids:string[])=>{batches++;return labels(ids);};
+ const handler=commentsHandlers({site,engagement:new Engagement(db,'test')}).comments,context={url:new URL('https://example.com/?status=all')} as any;
+ const result=await handler({query:{}} as any,context);
+ expect(result.items).toHaveLength(30);expect(batches).toBe(1);
+ expect(result.items.find(item=>item.entryId===entry.id)).toMatchObject({title:entry.title,path:entry.path});
+ expect(result.items.find(item=>item.entryId==='missing')).toMatchObject({title:'missing',path:''});
+ indexListRecord(db,'entry',entry.id,{...entry,title:'Edited title',path:'/edited/'},2,'');
+ const refreshed=await handler({query:{}} as any,context);
+ expect(refreshed.items.find(item=>item.entryId===entry.id)).toMatchObject({title:'Edited title',path:'/edited/'});expect(batches).toBe(2);
+});
 it('records search results and successful result clicks once and keeps 404 aggregates separate',()=>{
   const {db}=fixture();migrateAnalyticsDiscovery(db);const allowed=new Set(['/article/']);
   const search={id:'search-id',kind:'search',path:'/search/',query:'  中文搜索 ',total:0};

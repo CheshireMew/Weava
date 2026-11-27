@@ -42,8 +42,8 @@ export function siteStamp(root:string){
  const business=join(root,'business.sqlite');
  if(existsSync(business)){const db=new DatabaseSync(business,{readOnly:true});try{for(const name of ['website_data','website_migrations'])for(const row of db.prepare('SELECT * FROM '+name+' ORDER BY 1,2').iterate())hash.update(JSON.stringify(row));}finally{db.close();}}
  for(const name of ['site.json','program.json','cli-token'])if(existsSync(join(root,name)))hash.update(readFileSync(join(root,name)));
- for(const folder of ['extensions','themes','imports']){
-  const visit=(base:string,relative='')=>{if(!existsSync(base))return;for(const name of readdirSync(base).sort()){const file=join(base,name),key=(relative+'/'+name).replaceAll('\\','/'),stat=lstatSync(file);if(stat.isSymbolicLink()||folder==='extensions'&&(key==='/state'||key.startsWith('/state/')))continue;if(stat.isDirectory())visit(file,key);else if(folder==='extensions'||/\.(json|css|js|mjs)$/i.test(name))hash.update(key).update(readFileSync(file));}};visit(join(root,folder));
+ for(const folder of ['extensions','themes','imports','public']){
+  const visit=(base:string,relative='')=>{if(!existsSync(base))return;for(const name of readdirSync(base).sort()){const file=join(base,name),key=(relative+'/'+name).replaceAll('\\','/'),stat=lstatSync(file);if(stat.isSymbolicLink()||folder==='extensions'&&(key==='/state'||key.startsWith('/state/')))continue;if(stat.isDirectory())visit(file,key);else if(folder==='extensions'||folder==='public'||/\.(json|css|js|mjs)$/i.test(name))hash.update(key).update(readFileSync(file));}};visit(join(root,folder));
  }
  return hash.digest('hex');
 }

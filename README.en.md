@@ -52,7 +52,7 @@ A single owner account manages each site. The admin focuses on everyday writing 
 
 ## Create a site
 
-The currently validated platform is **Windows**. You need Git, **Node.js 24.12–24.x**, and **pnpm 12.4.2**. Programs are currently prepared from source. `setup.ps1` installs locked dependencies and the specified pnpm version if the dedicated copy is missing.
+The currently validated platform is **Windows**. You need Git, **Node.js 24.12–24.x**, and **pnpm 12.4.2**. The commands below use the built-in Windows PowerShell 5.1; the scripts also support PowerShell 7. Programs are currently prepared from source. `setup.ps1` installs locked dependencies and the specified pnpm version if the dedicated copy is missing.
 
 First, build and register a shared program in PowerShell:
 

@@ -19,7 +19,8 @@ export class TaskRuntime {
   constructor(private root: string) {}
   database = async () => (this.site ??= new (await import('./site.ts')).Site(this.root));
   stats = async () =>
-    (this.analytics ??= new (await import('./analytics.ts')).Analytics(this.root));
+    (this.analytics ??= new (await import('./analytics.ts')).Analytics(this.root,
+      this.site ? { entryPaths: () => this.site!.entryStore.paths() } : {}));
   imports = async () => (this.sourceImports ??= await import('./import-sources.ts'));
   private async contentKey() {
     const site = await this.database(),

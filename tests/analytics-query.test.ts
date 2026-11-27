@@ -3,12 +3,59 @@ import { analyticsDatabase } from './fixtures/analytics-database.ts';
 import { analyticsReport } from '../packages/core/src/analytics-reports.ts';
 import { analyticsReport as reference } from './fixtures/analytics-reference.ts';
 import { Analytics } from '../packages/core/src/analytics.ts';
+import {archivedLifetime} from '../packages/core/src/analytics-archive.ts';
 
 function normalized(value:any):any{
   if(Array.isArray(value))return value.map(normalized).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
   if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(key=>[key,normalized(value[key])]));
   return value;
 }
+it('skips lifetime unions without active archives and ignores restored identities when active archives remain',()=>{
+  const db=analyticsDatabase();
+  try{
+    const prepare=db.prepare.bind(db),queries:string[]=[];db.prepare=((sql:string)=>{queries.push(sql);return prepare(sql);}) as any;
+    expect(archivedLifetime(db,'')).toBeNull();expect(queries.some(sql=>sql.includes(' UNION '))).toBe(false);
+    const insert=prepare('INSERT INTO analytics_archives VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+    insert.run('active','active','now','2026-01-01','one','hash',0,1,1,0,null);insert.run('restored','restored','now','2026-01-01','two','hash',0,1,1,0,'now');
+    prepare("INSERT INTO analytics_visitors VALUES('','live',1)").run();prepare("INSERT INTO analytics_session_paths VALUES('','live','session',1)").run();
+    for(const id of ['active','restored']){prepare('INSERT INTO analytics_archive_visitors VALUES(?,?,?,?)').run(id,'2026-01-01','',id);prepare('INSERT INTO analytics_archive_sessions VALUES(?,?,?,?,?)').run(id,'2026-01-01','',id,'session');}
+    expect(archivedLifetime(db,'')).toMatchObject({visitors:2,sessions:2});
+    prepare("UPDATE analytics_archives SET restored_at='now'").run();queries.length=0;expect(archivedLifetime(db,'')).toBeNull();expect(queries.some(sql=>sql.includes(' UNION '))).toBe(false);
+  }finally{db.close();}
+});
+it('updates exact range and overview aggregates incrementally through identity changes, moves, pulses and last-view deletion',()=>{
+ const selections:Record<string,string>[]=[{},{country:'CN'},{channel:'direct'}];
+ for(const selection of selections){
+  const db=analyticsDatabase(),clock=Date.UTC(2026,10,26,12),params=new URLSearchParams({start:'2026-11-22',end:'2026-11-26',...selection});
+  try{
+   const insert=db.prepare('INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?)'),detail=db.prepare('INSERT INTO event_context VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+   const add=(id:string,at:string,visitor='reader',session='session',path='/one/')=>{
+    insert.run(id,'view',at,path,visitor,session,'','','body','','release');detail.run(id,'CN','Chrome','Windows','desktop','PC','zh','direct','','','','',1);
+    db.prepare('INSERT INTO page_activity VALUES(?,?,1000,20,1)').run(id,at);
+   };
+   db.transaction(()=>{
+    add('origin','2026-10-01T00:00:00.000Z');add('one','2026-11-23T00:00:00.000Z');add('two','2026-11-24T00:00:00.000Z');
+    add('distinct','2026-11-25T00:00:00.000Z','other','last');add('previous','2026-11-18T00:00:00.000Z','previous','previous');
+    add('legacy','2026-11-25T00:00:00.000Z','','');
+   })();
+   const check=()=>expect(normalized(analyticsReport(db,params,'Asia/Shanghai',clock)),JSON.stringify(selection)).toEqual(normalized(reference(db,params,'Asia/Shanghai',clock)));
+   check();
+   const mutations=[
+    ()=>add('new','2026-11-26T00:00:00.000Z','new','new'),
+    ()=>db.prepare("UPDATE page_activity SET active_ms=9000 WHERE view_id='one'").run(),
+    ()=>db.prepare("UPDATE event_context SET country='US',channel='search-referral',engine='Google',source='Google' WHERE event_id='origin'").run(),
+    ()=>db.prepare("UPDATE events SET visitor='other',session='last',path='/two/',ts='2026-11-26T01:00:00.000Z' WHERE id='one'").run(),
+    ()=>db.prepare("UPDATE events SET ts='2026-11-18T01:00:00.000Z' WHERE id='two'").run(),
+    ()=>db.prepare("UPDATE events SET kind='click' WHERE id='new'").run(),
+    ()=>db.prepare("DELETE FROM events WHERE id='distinct'").run(),
+    ()=>db.prepare("DELETE FROM events WHERE id='one'").run(),
+    ()=>db.prepare("DELETE FROM events WHERE id='legacy'").run(),
+    ()=>db.prepare("DELETE FROM events WHERE id='previous'").run(),
+   ];
+   for(const mutate of mutations){mutate();check();}
+  }finally{db.close();}
+ }
+});
 it('matches the previous report semantics for attributed sessions, filters, actions, legacy identities and DST boundaries',()=>{
   const db=analyticsDatabase();
   try{

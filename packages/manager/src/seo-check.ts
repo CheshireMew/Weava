@@ -1,5 +1,6 @@
 import {load} from 'cheerio';
 import {createHash,randomUUID} from 'node:crypto';
+import {readBoundedText} from '../../runtime-common/src/http-stream.ts';
 
 const digest=(value:unknown)=>createHash('sha256').update(typeof value==='string'?value:JSON.stringify(value)).digest('hex');
 const clean=(value:string)=>value.replace(/\s+/g,' ').trim();
@@ -11,7 +12,7 @@ export interface SeoPage{
  schema?:string;headings?:string[];content?:string;textSample?:string;links?:string[];images?:string[];
 }
 export interface DynamicRedirect{status:number;targets:string[]}
-export interface SeoSnapshot{version:1;domain:string;createdAt:string;pages:Record<string,SeoPage>;sitemaps:Record<string,{status:number;urls:string[]}>;robots:{status:number;text:string};resources:Record<string,number>;resourcePaths?:Record<string,string[]>;dynamicRedirects?:Record<string,DynamicRedirect>}
+export interface SeoSnapshot{version:1;domain:string;createdAt:string;pages:Record<string,SeoPage>;sitemaps:Record<string,{status:number;urls:string[]}>;robots:{status:number;text:string};resources:Record<string,number>;resourcePaths?:Record<string,string[]>;resourceErrors?:Record<string,string>;dynamicRedirects?:Record<string,DynamicRedirect>}
 export interface SeoDifference{path:string;field:string;before:unknown;after:unknown}
 export interface ProbeOptions{origin:string;domain:string;headers?:Record<string,string>;routes?:{prefix:string;origin:string}[];paths:string[];redirects?:string[];dynamicRedirects?:Record<string,DynamicRedirect>;maxUrls?:number;concurrency?:number;seed?:SeoSnapshot;discovery?:'full'|'selected';signal?:AbortSignal;freshRobots?:boolean}
 function localPath(value:string,domain:string){try{const url=new URL(value,domain);if(url.origin!==new URL(domain).origin)return null;url.hash='';url.searchParams.sort();return url.pathname+url.search;}catch{return null;}}
@@ -20,7 +21,7 @@ export function upgradeProbePath(stamp:string,target:string,build?:string){retur
 // The public proxy still serves this request. A fresh cache key prevents an edge
 // copy of the old robots document from standing in for the active program.
 export function freshRobotsPath() { return '/robots.txt?__weava_robots_check=' + randomUUID(); }
-export function analyzePage(html:string,status:number,headers:Headers,domain:string,path:string):{page:SeoPage;discover:string[];resources:string[]}{
+export function analyzePage(html:string,status:number,headers:Headers,domain:string,path:string):{page:SeoPage;discover:string[];resources:string[];resourceKinds?:Record<string,string>}{
  const base=new URL(path,domain).href;
  const type=(headers.get('content-type')??'').split(';')[0].toLowerCase(),page:SeoPage={status,type};
  if(status>=300&&status<400){page.location=logicalUrl(headers.get('location')??'',domain);const target=localPath(page.location,domain);return{page,discover:target?[target]:[],resources:[]};}
@@ -30,6 +31,11 @@ export function analyzePage(html:string,status:number,headers:Headers,domain:str
  page.canonical=$('link[rel~="canonical"]').map((_,e)=>logicalUrl($(e).attr('href')??'',domain)).get();
  page.robots=sorted([...meta('robots'),...meta('googlebot'),headers.get('x-robots-tag')??''].filter(Boolean).map(v=>v.toLowerCase().split(',').map(clean).sort().join(',')));
  page.hreflang=sorted($('link[hreflang]').map((_,e)=>($(e).attr('hreflang')??'')+':'+logicalUrl($(e).attr('href')??'',domain)).get());
+ // Collect dependencies before removing scripts and hidden text from the authored
+ // content comparison. A healthy HTML response does not prove its assets work.
+ const dependencies=$('script[src],link[rel~="stylesheet"][href],video[src],audio[src],source[src],track[src]').map((_,e)=>$(e).attr('src')??$(e).attr('href')??'').get();
+ const resourceKinds:Record<string,string>={};
+ $('script[src],link[rel~="stylesheet"][href],video[src],audio[src],source[src],track[src]').each((_,element)=>{const node=$(element),path=localPath(new URL(node.attr('src')??node.attr('href')??'',base).href,domain);if(path)resourceKinds[path]=element.tagName==='link'?'stylesheet':element.tagName==='script'?'script':element.tagName==='track'?'text':'media';});
  const schemas=$('script[type="application/ld+json"]').map((_,e)=>{const text=$(e).text();try{return JSON.stringify(stable(JSON.parse(text)));}catch{throw new Error('结构化数据不是有效 JSON：'+path);}}).get();page.schema=digest(sorted(schemas));
  // Live comments/counters are not authored article text. Keep all other visible
  // text; styling, script bundles and attribute order may change safely.
@@ -41,28 +47,38 @@ export function analyzePage(html:string,status:number,headers:Headers,domain:str
  const images=sorted($('img[src],video[poster],source[srcset],img[srcset]').map((_,e)=>[$(e).attr('src'),$(e).attr('poster'),...($(e).attr('srcset')??'').split(',').map(v=>v.trim().split(/\s+/)[0])].filter(Boolean).map(v=>new URL(v!,base).href)).get());
  page.images=sorted(images.map(value=>logicalUrl(value,domain)));
  const discover=links.filter(value=>!/[.](?:pdf|zip|png|jpg|jpeg|webp|avif|gif|svg|mp4|mp3|woff2?)(?:\?|$)/i.test(value));
- return {page,discover,resources:images.map(value=>localPath(value,domain)).filter((v):v is string=>!!v)};
+ return {page,discover,resources:sorted([...images,...dependencies].map(value=>localPath(new URL(value,base).href,domain)).filter((v):v is string=>!!v)),resourceKinds};
 }
 async function readBounded(response:Response,max:number){
- const reader=response.body?.getReader();if(!reader)return '';let size=0;const parts:Uint8Array[]=[];
- try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max)throw new Error('SEO 检查响应超过大小限制：'+response.url);parts.push(value);}}finally{reader.releaseLock();}
- return Buffer.concat(parts).toString('utf8');
+ return readBoundedText(response,max,()=>new Error('SEO 检查响应超过大小限制：'+response.url));
 }
 export async function captureSeo(options:ProbeOptions):Promise<SeoSnapshot>{
  if(Object.keys(options.headers??{}).some(key=>['authorization','cookie'].includes(key.toLowerCase())))throw new Error('SEO 检查必须使用匿名访问，不能携带登录凭据。');
  const {domain}=options,max=options.maxUrls??50000,limit=options.concurrency??4;
- const snapshot:SeoSnapshot={version:1,domain,createdAt:new Date().toISOString(),pages:{},sitemaps:{},robots:{status:404,text:''},resources:{},resourcePaths:{},dynamicRedirects:options.dynamicRedirects??{}};
+ const snapshot:SeoSnapshot={version:1,domain,createdAt:new Date().toISOString(),pages:{},sitemaps:{},robots:{status:404,text:''},resources:{},resourcePaths:{},resourceErrors:{},dynamicRedirects:options.dynamicRedirects??{}};
+ const kinds:Record<string,string>={};
  const routes=[...(options.routes??[])].sort((a,b)=>b.prefix.length-a.prefix.length);
- const request=async(path:string,method='GET')=>{
+ const request=async(path:string,method='GET',extraHeaders:Record<string,string>={})=>{
   if(!path.startsWith('/')||path.startsWith('//')||path.includes('\\'))throw new Error('SEO 检查路径无效。');
   const route=routes.find(route=>new URL(path,options.domain).pathname.startsWith(route.prefix));
   for(let attempt=0;;attempt++){
-   const response=await fetch(new URL(path,route?.origin??options.origin),{method,redirect:'manual',headers:{Host:new URL(domain).host,'X-Forwarded-Proto':new URL(domain).protocol.slice(0,-1),'User-Agent':'WeavaUpgradeCheck',...(!route||route.origin===options.origin?options.headers:{})},signal:AbortSignal.any([AbortSignal.timeout(20000),...(options.signal?[options.signal]:[])])});
+   const response=await fetch(new URL(path,route?.origin??options.origin),{method,redirect:'manual',headers:{Host:new URL(domain).host,'X-Forwarded-Proto':new URL(domain).protocol.slice(0,-1),'User-Agent':'WeavaUpgradeCheck',...(!route||route.origin===options.origin?options.headers:{}),...extraHeaders},signal:AbortSignal.any([AbortSignal.timeout(20000),...(options.signal?[options.signal]:[])])});
    // A resource may depend on an upstream redirect. Retry transient failures,
    // while still reporting a persistently unavailable resource as a regression.
    if(method!=='HEAD'||response.status<500||attempt>=2)return response;
    await response.body?.cancel();await new Promise(resolve=>setTimeout(resolve,200*(attempt+1)));
   }
+ };
+ const resourceRequest=async(path:string,allowHtml=false)=>{
+  let response=await request(path,'HEAD');
+  // Some origins reject HEAD, including with 404. Verify the actual GET route
+  // with a byte range and cancel its body instead of downloading large media.
+  if(response.status>=400){
+   const head=response;await head.body?.cancel();response=await request(path,'GET',{Range:'bytes=0-0'});
+   // A catch-all HTML page is not a recovered image/script/video resource.
+   if(!allowHtml&&response.headers.get('content-type')?.includes('text/html')){await response.body?.cancel();return head;}
+  }
+  return response;
  };
  const robots=await request(options.freshRobots ? freshRobotsPath() : '/robots.txt');snapshot.robots={status:robots.status,text:await readBounded(robots,1024*1024)};
  if(robots.status>=500)throw new Error('robots.txt 暂不可用，已取消升级检查。');
@@ -80,11 +96,11 @@ export async function captureSeo(options:ProbeOptions):Promise<SeoSnapshot>{
  for(const path of initial)enqueue(path);enqueue('/');
  while(frontier.length){const batch=frontier.splice(0,limit);await Promise.all(batch.map(async path=>{
    const staticPath=routes.some(route=>new URL(path,options.domain).pathname.startsWith(route.prefix));
-   let response=await request(path,staticPath?'HEAD':'GET');
+   let response=staticPath?await resourceRequest(path,true):await request(path);
    if(staticPath&&response.status===200&&response.headers.get('content-type')?.includes('html')){await response.body?.cancel();response=await request(path);}
    let text='';if(response.headers.get('content-type')?.includes('html'))text=await readBounded(response,4*1024*1024);else await response.body?.cancel();const result=analyzePage(text,response.status,response.headers,domain,path);
    const dynamic=options.dynamicRedirects?.[path];if(dynamic&&result.page.status===dynamic.status&&dynamic.targets.includes(result.page.location??''))result.page.location='dynamic:'+path;
-   snapshot.pages[path]=result.page;if(options.discovery!=='selected')result.discover.forEach(enqueue);result.resources.forEach(path=>resources.add(path));
+   snapshot.pages[path]=result.page;if(options.discovery!=='selected')result.discover.forEach(enqueue);result.resources.forEach(path=>resources.add(path));Object.assign(kinds,result.resourceKinds);
   }));}
  const identity=(path:string)=>localPath(logicalUrl(path,domain),domain)!;
  const current=new Set([...resources].map(identity));
@@ -95,8 +111,10 @@ export async function captureSeo(options:ProbeOptions):Promise<SeoSnapshot>{
   if(!paths.length)snapshot.resources[key]=404;
  }
  const pending=[...resources];for(let i=0;i<pending.length;i+=limit)await Promise.all(pending.slice(i,i+limit).map(async path=>{
-  const response=await request(path,'HEAD'),key=identity(path),old=snapshot.resources[key];
+  const response=await resourceRequest(path),key=identity(path),old=snapshot.resources[key];
   snapshot.resources[key]=old===undefined?response.status:old>=400?old:response.status;
+  const type=(response.headers.get('content-type')??'').split(';')[0].trim().toLowerCase(),kind=kinds[path];
+  if(response.ok&&type&&kind&&(kind==='stylesheet'?type!=='text/css':kind==='script'?!/(?:javascript|ecmascript)$/.test(type):type==='text/html'))snapshot.resourceErrors![key]=kind+' 返回了 '+type;
   (snapshot.resourcePaths![key]??=[]).push(path);await response.body?.cancel();
  }));
  return snapshot;
@@ -121,7 +139,7 @@ export function activationSnapshot(snapshot:SeoSnapshot,paths:string[],prefixes:
   if(!images.has(key)&&groups.has(group))continue;
   groups.add(group);resources[key]=status;resourcePaths[key]=snapshot.resourcePaths?.[key]??[key];
  }
- return {...snapshot,pages,resources,resourcePaths};
+ return {...snapshot,pages,resources,resourcePaths,resourceErrors:Object.fromEntries(Object.entries(snapshot.resourceErrors??{}).filter(([path])=>resources[path]!==undefined))};
 }
 const robotsPolicy=(text:string)=>text.split(/\r?\n/).map(line=>line.split('#')[0].trim()).filter(Boolean).join('\n');
 export function compareSeo(before:SeoSnapshot,after:SeoSnapshot){
@@ -133,6 +151,8 @@ export function compareSeo(before:SeoSnapshot,after:SeoSnapshot){
   for(const key of ['status','type','location','title','description','canonical','robots','hreflang','schema','headings','content','links','images'] as const)add(path,key,a[key]??null,b[key]??null);
  }
  for(const path of Object.keys(before.resources))if(before.resources[path]>=200&&before.resources[path]<400&&(!after.resources[path]||after.resources[path]>=400))add(path,'resource-status',before.resources[path],after.resources[path]??null);
+ for(const path of Object.keys(after.resources))if(before.resources[path]===undefined&&after.resources[path]>=400)add(path,'resource-status',null,after.resources[path]);
+ for(const [path,error]of Object.entries(after.resourceErrors??{}))if(error!==before.resourceErrors?.[path])add(path,'resource-type',before.resourceErrors?.[path]??null,error);
  return {passed:!differences.length,checkedPages:Object.keys(before.pages).length,checkedResources:Object.keys(before.resources).length,differences};
 }
 export function requireSeo(before:SeoSnapshot,after:SeoSnapshot){const report=compareSeo(before,after);if(!report.passed)throw Object.assign(new Error('SEO 对比未通过：'+report.differences.slice(0,5).map(item=>item.path+' ['+item.field+']').join('；')),{seoReport:report});return report;}

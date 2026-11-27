@@ -7,6 +7,7 @@ import { migrateMediaPolicy, repairArchivedMediaPolicy } from './media-policy-mi
 import { storeRelease, loadRelease } from './publication-store.ts';
 import { mediaPolicySchema } from './media-policy.ts';
 import { listIndexSchema, migrateListRecords } from './list-index.ts';
+import {migratePublicationCatalog,migrateCollectionProjections} from './publication-catalog.ts';
 import {
   referenceSchema,
   migrateMediaReferences,
@@ -211,5 +212,17 @@ export function migrateStorage(db: Database.Database, root: string, previousVers
       CREATE INDEX site_events_type ON site_events(type,seq);
       CREATE TABLE event_consumers(id TEXT PRIMARY KEY,cursor INTEGER NOT NULL,types TEXT NOT NULL,token TEXT,until INTEGER NOT NULL DEFAULT 0,batch_to INTEGER NOT NULL DEFAULT 0,attempts INTEGER NOT NULL DEFAULT 0,retry_at INTEGER NOT NULL DEFAULT 0,error TEXT NOT NULL DEFAULT '');
       INSERT INTO schema_migrations VALUES(17,strftime('%Y-%m-%dT%H:%M:%fZ','now'));`);
+  }).immediate();
+  if(version.v<18)db.transaction(()=>{
+    migratePublicationCatalog(db);
+    db.exec("INSERT INTO schema_migrations VALUES(18,strftime('%Y-%m-%dT%H:%M:%fZ','now'))");
+  }).immediate();
+  if(version.v<19)db.transaction(()=>{
+    if(version.v===18)migratePublicationCatalog(db);
+    db.exec("INSERT INTO schema_migrations VALUES(19,strftime('%Y-%m-%dT%H:%M:%fZ','now'))");
+  }).immediate();
+  if(version.v<20)db.transaction(()=>{
+    migrateCollectionProjections(db);
+    db.exec("INSERT INTO schema_migrations VALUES(20,strftime('%Y-%m-%dT%H:%M:%fZ','now'))");
   }).immediate();
 }

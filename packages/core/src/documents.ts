@@ -9,11 +9,8 @@ import { BoundedCache } from './cache.ts';
 import {writingStyles} from '../../runtime-common/src/writing-format.ts';
 const documentCache=new BoundedCache<string,string>(256,16*1024*1024);
 const outlineCache=new BoundedCache<string,{html:string;items:{id:string;title:string;level:number}[]}>(256,16*1024*1024);
-export const escape = (v: any) =>
-  String(v ?? '').replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
-  );
+import { escapeHtml as escape } from '../../runtime-common/src/html.ts';
+export { escape };
 const md = createMarkdownParser();
 md.renderer.rules.fence = (tokens, index) => renderCode(tokens[index].content, tokens[index].info);
 md.renderer.rules.code_block = (tokens, index) => renderCode(tokens[index].content);

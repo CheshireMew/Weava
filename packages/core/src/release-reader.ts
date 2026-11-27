@@ -1,31 +1,41 @@
 import type Database from 'better-sqlite3';
 import type { Release, PublishedEntry } from '@weava/contracts';
 import { BoundedCache } from './cache.ts';
+import type {PublishedDisplay} from './publication-catalog.ts';
+import { readonlySource, readonlyView } from './readonly-view.ts';
 export interface EntryDependencies {targets:string[];catalog:boolean}
 export interface ValidationSnapshot {key:string;refs:{media:string[];links:string[]}}
 export interface MediaProjection {layouts:string;paths:string[]}
-interface CatalogEntry {key:string;summary:any;hasBlocks:boolean;responsePath?:string|null;dependencies?:EntryDependencies;validation?:ValidationSnapshot;media?:MediaProjection}
+interface CatalogEntry {key:string;summary:any;hasBlocks:boolean;responsePath?:string|null;display?:PublishedDisplay;collections?:PublishedDisplay['collections'];dependencies?:EntryDependencies;validation?:ValidationSnapshot;media?:MediaProjection}
+interface CatalogBinding {db:Database.Database;key:string;persisted:boolean;publicOnly:boolean}
+const catalogs=new WeakMap<Release,CatalogBinding>();
+export const releaseCatalog=(release:Release)=>catalogs.get(readonlySource(release));
+export function shareReleaseCatalog(source:Release,target:Release,publicOnly=false){const binding=releaseCatalog(source);if(binding)catalogs.set(readonlySource(target),{...binding,publicOnly:binding.publicOnly||publicOnly});}
 const details = new WeakMap<object,CatalogEntry & {readResponsePaths:()=>void}>();
 const caches = new WeakMap<Database.Database,BoundedCache<string,any>>();
-export function publishedObjectKey(entry:object){return details.get(entry)?.key;}
-export const publishedDependencies=(entry:object)=>details.get(entry)?.dependencies;
-export const publishedValidation=(entry:object)=>details.get(entry)?.validation;
-export const publishedMedia=(entry:object)=>details.get(entry)?.media;
+export function publishedObjectKey(entry:object){return details.get(readonlySource(entry))?.key;}
+export const publishedDependencies=(entry:object)=>readonlyView(details.get(readonlySource(entry))?.dependencies) as EntryDependencies|undefined;
+export const publishedValidation=(entry:object)=>readonlyView(details.get(readonlySource(entry))?.validation) as ValidationSnapshot|undefined;
+export const publishedMedia=(entry:object)=>readonlyView(details.get(readonlySource(entry))?.media) as MediaProjection|undefined;
+export const publishedDisplay=(entry:object)=>readonlyView(details.get(readonlySource(entry))?.display) as PublishedDisplay|undefined;
+export function publishedCollections(entry:PublishedEntry){return readonlyView(details.get(readonlySource(entry))?.collections??publishedDisplay(entry)?.collections??entry.blocks.filter(block=>block.type==='collection').map(({id,props})=>({id,props}))) as PublishedDisplay['collections'];}
+export function publishedSource(entry:Pick<PublishedEntry,'source'>|undefined){if(!entry)return;const display=publishedDisplay(entry);return display?display.source:entry.source;}
+export const publishedHasVideo=(entry:PublishedEntry)=>publishedDisplay(entry)?.hasVideo??/<video\b/i.test(entry.html??'');
 export function publishedMetadata(entry:PublishedEntry):Omit<PublishedEntry,'document'|'blocks'|'html'|'compatibility'|'source'>{
-  const known=details.get(entry);if(known)return known.summary;
+  const known=details.get(readonlySource(entry));if(known)return readonlyView(known.summary);
   return Object.fromEntries(Object.keys(entry).filter(key=>!['document','blocks','html','compatibility','source'].includes(key)).map(key=>[key,(entry as any)[key]])) as any;
 }
-export function publishedHasBlocks(entry:PublishedEntry){return details.get(entry)?.hasBlocks??!!entry.blocks?.length;}
+export function publishedHasBlocks(entry:Pick<PublishedEntry,'blocks'>){return details.get(readonlySource(entry))?.hasBlocks??!!entry.blocks?.length;}
 /** Legacy response aliases are routing metadata, not a reason to materialize every article. */
 export function publishedResponsePath(entry:PublishedEntry):string|undefined{
-  const item=details.get(entry);
+  const item=details.get(readonlySource(entry));
   if(!item)return entry.source?.wordpressResponsePath;
   if(!Object.hasOwn(item,'responsePath'))item.readResponsePaths();
   return item.responsePath??undefined;
 }
 export function loadRelease(db: Database.Database, raw: string): Release {
   const data = JSON.parse(raw);
-  if (data.storageVersion !== 2) return data as Release;
+  if (data.storageVersion !== 2) return readonlyView(data) as Release;
   const read = db.prepare('SELECT data FROM publication_objects WHERE key=?');
   let cache=caches.get(db);if(!cache){cache=new BoundedCache(4096,32*1024*1024);caches.set(db,cache);}
   const get = (key: string) => {
@@ -52,12 +62,21 @@ export function loadRelease(db: Database.Database, raw: string): Release {
       for(const item of items)item.responsePath=paths.has(item.key)?paths.get(item.key):get(item.key).source?.wordpressResponsePath??null;
     }
   };
+  // Old immutable catalog objects are hydrated from the migrated projection table,
+  // never rewritten and never loaded through their article bodies on a visit.
+  const hasProjections=!!db.prepare("SELECT 1 FROM sqlite_master WHERE name='publication_entry_projections'").get();
+  if(hasProjections)for(let offset=0;offset<catalog.length;offset+=200){
+    const missing=catalog.slice(offset,offset+200).filter(item=>!item.display),keys=missing.map(item=>item.key);
+    if(!keys.length)continue;
+    const values=new Map((db.prepare(`SELECT key,display FROM publication_entry_projections WHERE key IN (${keys.map(()=>'?').join(',')})`).all(...keys) as {key:string;display:string}[]).map(row=>[row.key,JSON.parse(row.display)]));
+    for(const item of missing)item.display=values.get(item.key);
+  }
   const entries=catalog.map(item=>{
     const entry={...item.summary};
     for(const key of ['document','blocks','html','compatibility','source'])Object.defineProperty(entry,key,{enumerable:true,get:()=>get(item.key)[key]});
     details.set(entry,Object.assign(item,{readResponsePaths}));return entry as PublishedEntry;
   });
-  return {
+  const release:Release = {
     id: data.id,
     createdAt: data.createdAt,
     label: data.label,
@@ -68,5 +87,7 @@ export function loadRelease(db: Database.Database, raw: string): Release {
     terms: data.termsKey ? get(data.termsKey) : [],
     ...(data.layoutsKey ? { layouts: get(data.layoutsKey) } : {}),
   };
+  if(data.catalogKey)catalogs.set(release,{db,key:data.catalogKey,publicOnly:false,persisted:hasProjections&&!!db.prepare('SELECT 1 FROM publication_objects WHERE key=?').get(data.catalogKey)});
+  return readonlyView(release) as Release;
 }
 import {archivedPublicationObject} from './archived-publication-objects.ts';

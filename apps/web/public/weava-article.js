@@ -92,10 +92,20 @@
   let readerInitialized = false, readerPending;
   const commentLikePending = new Set();
   async function api(action, data) {
-    const response = await fetch('/api/v1/' + action, { method: data === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify({ ...data, id: entryId }) });
-    const result = await response.json();
-    if (!response.ok) throw new Error(t(result.error || '操作失败，请稍后重试。'));
-    return result;
+    const controller = new AbortController();
+    let timer;
+    try {
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => { reject(new Error(t('请求超时，请稍后重试。'))); controller.abort(); }, 30000);
+      });
+      const request = (async () => {
+        const response = await fetch('/api/v1/' + action, { method: data === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify({ ...data, id: entryId }), signal: controller.signal });
+        const result = await response.json();
+        if (!response.ok) throw new Error(t(result.error || '操作失败，请稍后重试。'));
+        return result;
+      })();
+      return await Promise.race([request, timeout]);
+    } finally { clearTimeout(timer); }
   }
   const updateCounts = (data) => {
     if (typeof data.liked === 'boolean') liked = data.liked;
@@ -140,7 +150,10 @@
     if (!readerPending) readerPending = loadComments().finally(() => { readerPending = null; });
     return readerPending;
   }
-  ensureReader().catch((error) => notify(error.message));
+  ensureReader().catch((error) => {
+    likeButtons.forEach(button => { button.disabled = likeBusy; });
+    notify(error.message);
+  });
   list.addEventListener('click', async event => {
     const button = event.target.closest('[data-comment-like]');
     if (!button || !list.contains(button)) return;

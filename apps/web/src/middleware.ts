@@ -11,13 +11,10 @@ import {
   siteRenderer,
   contextFor,
 } from './runtime.ts';
-import { isAdminPage } from '../../../packages/core/src/admin-access.ts';
-import { assertRequestTransport } from '../../../packages/core/src/request-safety.ts';
-import { localizeCodeControls } from '../../../packages/core/src/public-locale.ts';
-import {
-  PublicResponseCache,
-  conditionalPublicResponse,
-} from '../../../packages/core/src/public-response-cache.ts';
+import { isAdminPage } from '@weava/core/http';
+import { assertRequestTransport } from '@weava/core/http';
+import { localizeCodeControls } from '@weava/core/http';
+import { PublicResponseCache, conditionalPublicResponse } from '@weava/core/http';
 import { digest } from '../../../packages/runtime-common/src/identity.ts';
 import { advertiseCurrentSitemap } from './public-documents.ts';
 import { requestGate, requestNetwork } from './request-policy.ts';

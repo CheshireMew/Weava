@@ -15,7 +15,7 @@ export function CodeCopyPlugin({onError}: {onError: (message: string) => void}) 
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     let frame = 0;
-    const visible=new Set<string>(),observed=new Map<Element,string>();
+    const visible=new Set<string>(),observed=new Map<Element,string>(),elements=new Map<string,HTMLElement>();
     const intersection=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
       for(const entry of entries){const key=observed.get(entry.target);if(key){if(entry.isIntersecting)visible.add(key);else visible.delete(key);}}
       schedule();
@@ -46,10 +46,10 @@ export function CodeCopyPlugin({onError}: {onError: (message: string) => void}) 
     });
     const unregisterNodes=editor.registerMutationListener(CodeNode,mutations=>{
       for(const [key,kind] of mutations){
-        for(const [element,old] of observed)if(old===key&&(kind==='destroyed'||element!==editor.getElementByKey(key))){intersection?.unobserve(element);observed.delete(element);visible.delete(key);}
-        if(kind==='destroyed')continue;
-        const element=editor.getElementByKey(key);if(!element)continue;
-        if(!observed.has(element)){observed.set(element,key);intersection?.observe(element);}
+        const previous=elements.get(key),element=kind==='destroyed'?null:editor.getElementByKey(key);
+        if(previous&&previous!==element){intersection?.unobserve(previous);observed.delete(previous);elements.delete(key);visible.delete(key);}
+        if(!element)continue;
+        if(previous!==element){elements.set(key,element);observed.set(element,key);intersection?.observe(element);}
         if(!intersection||(editor.getRootElement()?.children.length??0)<1000)visible.add(key);
       }
       if(visible.size)measure();schedule();

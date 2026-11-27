@@ -7,6 +7,7 @@ import { queryEntries } from './query.ts';
 import { contentCover } from './entry-cover.ts';
 import { publicPagination } from './public-pagination.ts';
 import { documentNavigation } from './editorial.ts';
+import {publishedSource} from './release-reader.ts';
 
 export interface PageMetadata {
   title: string; socialTitle: string; description: string; canonical: string; robots: string;
@@ -105,7 +106,7 @@ export function pageMetadata(entry: Entry | undefined, release: Release, url: UR
   const hidden = options.preview || entry?.visibility === 'private';
   const indexable = !hidden && !options.missing && !!entry && entry.indexable !== false && !filtered;
   let robots = hidden ? 'noindex,nofollow' : indexable ? 'index,follow' : 'noindex,follow';
-  const sourceRobots = entry?.source?.wordpressSeo?.robots;
+  const sourceRobots = publishedSource(entry)?.wordpressSeo?.robots;
   if (!hidden && typeof sourceRobots === 'string') {
     const inherited = sourceRobots.split(',').map((value: string) => value.trim()).filter((value: string) => /^(max-(image-preview|snippet|video-preview):|nosnippet$|noimageindex$|notranslate$)/i.test(value));
     if (inherited.length) robots += ',' + inherited.join(',');
@@ -154,14 +155,15 @@ export function pageMetadata(entry: Entry | undefined, release: Release, url: UR
   const templateTitle = entry && !seo.title && templates.title ? expand(templates.title) : '';
   let title = seo.documentTitle || templateTitle || (socialTitle === settings.name ? socialTitle : `${socialTitle} · ${settings.name}`);
   if (wordpressPage && wordpressPage > 1) {
-    const archive = entry!.source!.wordpressArchive;
+    const archive = publishedSource(entry)!.wordpressArchive;
     const result = queryEntries(release.entries.filter(entry => entry.visibility !== 'private'), { kind: 'content', type: archive.contentType,
       author: archive.author, category: archive.category, tag: archive.tag, pageSize: archive.pageSize }, release.types, release.terms);
     title = archive.titleTemplate ? archive.titleTemplate.replaceAll('{page}', String(wordpressPage)).replaceAll('{pages}', String(result.pages)) : `${title} - 第${wordpressPage}页`;
   } else if (Object.keys(pagination).length && !seo.documentTitle && !templates.title?.includes('{page}')) {
-    title += ` · ${siteText(settings.language, '第 {page} 页', { page: variables.page })}`;
+    const pageLabel = siteText(settings.language, '第 {page} 页', { page: variables.page });
+    if (!socialTitle.endsWith(pageLabel) && !title.endsWith(pageLabel)) title += ` · ${pageLabel}`;
   }
-  return { title, socialTitle, description, canonical, canonicalTag: entry?.source?.wordpressSeo?.canonicalPresent !== false, robots,
+  return { title, socialTitle, description, canonical, canonicalTag: publishedSource(entry)?.wordpressSeo?.canonicalPresent !== false, robots,
     image: imageUrl, imageAlt: seo.imageAlt || '', ogType: article ? 'article' : 'website', language: settings.language, siteName: settings.name, icon: settings.logo,
     schema: { '@context': 'https://schema.org', '@graph': graph }, indexable, pagination,
     sources: {

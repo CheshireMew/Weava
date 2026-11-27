@@ -1,17 +1,17 @@
 import type { APIRoute } from 'astro';
 import { matchAdminApi } from '@weava/contracts/api';
 import { WeavaError } from '@weava/contracts';
-import { readJsonBody, requestIdentity } from '@weava/core';
+import { readJsonBody, requestIdentity } from '@weava/core/http';
 import * as services from '../../runtime.ts';
 import { createAdminDispatcher } from '../../api/dispatch.ts';
 import { publicApi } from '../../api/public.ts';
 import { authorized, json, validateExtensionResponse } from '../../api/transport.ts';
 import type { AdminContext } from '../../api/types.ts';
-import { assertRequestOrigin,assertJsonRequest } from '../../../../../packages/core/src/request-safety.ts';
+import { assertRequestOrigin, assertJsonRequest } from '@weava/core/http';
 import { ZodError } from 'zod';
-import { readMediaUploadRequest } from '../../../../../packages/core/src/legacy-media-upload.ts';
+import { readMediaUploadRequest } from '@weava/core/media';
 import { anonymousSessionOperations } from '@weava/contracts/session-api';
-import {queueJsonImport} from '../../../../../packages/core/src/json-import.ts';
+import { queueJsonImport } from '@weava/core/importing';
 import {importRequestBytes} from '../../../../../packages/contracts/src/import-limits.ts';
 const dispatch = createAdminDispatcher(services);
 export const ALL: APIRoute = async (context) => {

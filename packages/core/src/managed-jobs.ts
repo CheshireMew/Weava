@@ -43,14 +43,15 @@ export async function executeManagedJob(
     const current = site.job(job.id);
     // Never turn a committed publication/import into a failure because its response was lost.
     if (current.status === 'complete') return current.result;
-    site.updateJob(job.id, {
+    const terminal = site.updateJob(job.id, {
       status: current.cancelRequestedAt ? 'cancelled' : 'failed',
       message: error.message,
       errorStatus: error instanceof WeavaError ? error.status : 400,
       errorDetails: error instanceof WeavaError ? error.details : undefined,
     });
     log({
-      status: 'failed',
+      status: terminal.status,
+      operation: job.operation,
       jobId: job.id,
       message: String(error.stack ?? error.message).slice(-8192),
     });

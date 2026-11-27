@@ -1,10 +1,10 @@
 import type { APIContext } from 'astro';
-import type { Site } from '../../../packages/core/src/site.ts';
-import type { Analytics } from '../../../packages/core/src/analytics.ts';
-import { requestIdentity } from '../../../packages/core/src/request-identity.ts';
-import { normalizePath } from '../../../packages/core/src/paths.ts';
-import { declaredCrawler } from '../../../packages/core/src/analytics-agents.ts';
-import { releaseIndex } from '../../../packages/core/src/release-index.ts';
+import type { Site } from '@weava/core/site';
+import type { Analytics } from '@weava/core/analytics';
+import { requestIdentity } from '@weava/core/http';
+import { normalizePath } from '@weava/core/runtime';
+import { declaredCrawler } from '@weava/core/analytics';
+import { releaseIndex } from '@weava/core/publication';
 interface TelemetryServices {
   site: Pick<Site, 'authenticate' | 'release' | 'settings'>;
   analytics: Pick<Analytics, 'recordMissing' | 'recordCrawler'>;

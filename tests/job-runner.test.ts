@@ -7,6 +7,20 @@ import { JobRunner, Site, readJsonBody, Analytics } from '@weava/core';
 import {createAdminDispatcher} from '../apps/web/src/api/dispatch.ts';
 import {executeContentMutation} from '../packages/core/src/content-mutations.ts';
 const base=(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests')+'/job-runner-'+Date.now();
+it('keeps media state in sync when a queued optimization is cancelled or its executor fails', async () => {
+  const site=new Site(join(base,'media-lifecycle')),runner=new JobRunner(site,{framework:resolve('.'),source:true});
+  site.store.put('media','image',{name:'Image',url:'/media/image.png',bytes:1,createdAt:new Date().toISOString(),optimization:{status:'pending'}},null);
+  const run=vi.spyOn((runner as any).background,'run').mockRejectedValue(new Error('optimization process stopped'));
+  try {
+    const cancelled=runner.enqueue('media-optimize',{id:'image'});
+    expect(runner.cancel(cancelled.id).status).toBe('cancelled');
+    expect(site.media.get('image')!.value.optimization).toMatchObject({status:'failed',error:expect.stringContaining('取消')});
+    const failed=runner.enqueue('media-optimize',{id:'image'});
+    runner.pause(false);runner.pump();
+    await expect(runner.wait(failed.id,2000)).rejects.toThrow('optimization process stopped');
+    expect(site.media.get('image')!.value.optimization).toEqual({status:'failed',error:'optimization process stopped'});
+  } finally {await runner.stop();run.mockRestore();site.close();}
+});
 it('runs backups exclusively and tolerates a backup write reservation during its heartbeat',async()=>{
   const site=new Site(join(base,'backup-reservation')),locker=new Site(site.root),runner=new JobRunner(site,{framework:resolve('.'),source:true});
   let finish!:(value:any)=>void;
@@ -57,10 +71,10 @@ it('keeps an atomically committed command successful if its worker loses the res
    await executeContentMutation(site,undefined,durable.operation,durable.payload,durable.id);
    throw new Error('Result connection lost after commit');
   });
-  const job=runner.command('schedule-create',{id:row.id,revision:row.revision,dueAt:new Date(Date.now()+60000).toISOString()});
+  const job=runner.command('schedule-create',{id:row.id,revision:row.revision,dueAt:new Date(Date.now()+60000).toISOString()},'committed-result');
   runner.pause(false);runner.pump();await new Promise(resolve=>setTimeout(resolve,0));
   expect(site.job(job.id).status).toBe('complete');expect((await runner.wait(job.id)).value.entryId).toBe(row.id);
-  expect(runner.command('schedule-create',job.payload).id).toBe(job.id);run.mockRestore();
+  expect(runner.command('schedule-create',job.payload,'committed-result').id).toBe(job.id);run.mockRestore();
  }finally{runner.stop();site.close();}
 });
 it('dispatches plan saves, withdrawals and deletion as inspectable jobs with committed results',async()=>{
@@ -73,19 +87,23 @@ it('dispatches plan saves, withdrawals and deletion as inspectable jobs with com
   await dispatch('cancelPlan',{}, {id:plan.id,revision:plan.revision},context);
   const response=await dispatch('withdraw',{}, {id:row.id,revision:row.revision},context);expect(response.status).toBe(202);
   const job=await response.json(),withdrawn=await runner.wait(job.id,15000);expect(withdrawn.value.status).toBe('draft');expect(site.release()!.entries).toHaveLength(0);
-  const deleted=await dispatch('deleteEntry',{}, {id:row.id,revision:withdrawn.revision},context);expect(deleted.status).toBe(202);const deletion=await deleted.json();
+  const deleteContext={...context,request:new Request('http://localhost',{headers:{'Idempotency-Key':'delete-request'}})};
+  const deleted=await dispatch('deleteEntry',{}, {id:row.id,revision:withdrawn.revision},deleteContext);expect(deleted.status).toBe(202);const deletion=await deleted.json();
   expect(await runner.wait(deletion.id,15000)).toEqual({id:row.id});expect(site.store.get('entry',row.id)).toBeNull();
-  const retried=await dispatch('deleteEntry',{}, {id:row.id,revision:withdrawn.revision},context);expect((await retried.json()).id).toBe(deletion.id);
+  const retried=await dispatch('deleteEntry',{}, {id:row.id,revision:withdrawn.revision},deleteContext);expect((await retried.json()).id).toBe(deletion.id);
  }finally{runner.stop();site.close();}
 },50000);
-it('reuses active and committed commands but allows retrying a terminal failed or cancelled command',()=>{
+it('coalesces active commands but treats every terminal result as a new submission',()=>{
   const site=new Site(join(base,'command-retry')),runner=new JobRunner(site,{framework:resolve('.'),source:true});
   try{
     const payload={id:'entry',revision:1,dueAt:'2099-01-01T00:00:00Z'},first=runner.command('schedule-create',payload);
     expect(runner.command('schedule-create',payload).id).toBe(first.id);
     runner.cancel(first.id);const retry=runner.command('schedule-create',payload);expect(retry.id).not.toBe(first.id);
     site.updateJob(retry.id,{status:'failed'});const next=runner.command('schedule-create',payload);expect(next.id).not.toBe(retry.id);
-    site.updateJob(next.id,{status:'complete',result:{saved:true}});expect(runner.command('schedule-create',payload).id).toBe(next.id);
+    site.updateJob(next.id,{status:'complete',result:{saved:true}});expect(runner.command('schedule-create',payload).id).not.toBe(next.id);
+    const keyed=runner.command('schedule-create',payload,'explicit-request');site.updateJob(keyed.id,{status:'complete',result:{saved:true}});
+    expect(runner.command('schedule-create',payload,'explicit-request').id).toBe(keyed.id);
+    expect(()=>runner.command('schedule-create',{...payload,revision:2},'explicit-request')).toThrow(/相同请求标识/);
   }finally{runner.stop();site.close();}
 });
 it.each(['cancel','timeout'] as const)('stops a blocked rendering process on %s without publishing a late result',async action=>{
@@ -107,14 +125,14 @@ it('retries a writer lock without throwing or losing the queued job',async()=>{
  let child:ReturnType<typeof spawn>|undefined;
  try{
   const row=site.saveEntry(entrySchema.parse({id:'one',kind:'page',title:'One',path:'/one/'}),null);
-  const job=runner.command('schedule-create',{id:row.id,revision:row.revision,dueAt:new Date(Date.now()+60000).toISOString()});
+  const job=runner.command('schedule-create',{id:row.id,revision:row.revision,dueAt:new Date(Date.now()+60000).toISOString()},'writer-lock');
   site.store.raw.pragma('busy_timeout=25');
   child=spawn(process.execPath,['--input-type=module','-e',`import Database from 'better-sqlite3';const db=new Database(process.argv[1]);db.exec('BEGIN IMMEDIATE');process.send({locked:true});setTimeout(()=>{db.exec('ROLLBACK');db.close();process.disconnect();},500);`,join(site.root,'weava.sqlite')],{cwd:resolve('.'),windowsHide:true,stdio:['ignore','ignore','pipe','ipc']});
   const done=new Promise<void>(resolve=>child!.once('exit',()=>resolve()));await new Promise<void>(resolve=>child!.once('message',()=>resolve()));
   runner.pause(false);expect(()=>runner.pump()).not.toThrow();expect(site.job(job.id).status).toBe('queued');await done;
   site.store.raw.pragma('busy_timeout=5000');const result=await runner.wait(job.id,15000);
   expect(result.value.entryId).toBe(row.id);expect(site.jobs()).toHaveLength(1);
-  expect(runner.command('schedule-create',job.payload).id).toBe(job.id);
+  expect(runner.command('schedule-create',job.payload,'writer-lock').id).toBe(job.id);
   await expect(runner.query('schedule-create',job.payload)).rejects.toThrow(/未知计算操作/);
  }finally{if(child?.exitCode===null)child.kill();runner.stop();site.close();}
 },25000);
@@ -128,7 +146,7 @@ it('ARC-17 bounds all task processes, deduplicates submissions and resumes persi
     expect(runner.enqueue('test',{index:0},'job-0').id).toBe(jobs[0].id);
     expect(site.activeJobs().filter(job=>job.status==='running')).toHaveLength(2);
     expect(site.activeJobs().filter(job=>job.status==='queued')).toHaveLength(4);
-    runner.stop();site.recoverJobs();expect(site.job(jobs[5].id).status).toBe('queued');
+    await runner.stop();site.recoverJobs();expect(site.job(jobs[5].id).status).toBe('queued');
     runner=new JobRunner(site,options);runner.pump();
     const results=await Promise.all(jobs.map(job=>runner.wait(job.id,15000)));
     expect(results.every(result=>result.active<=2)).toBe(true);expect(site.activeJobs()).toHaveLength(0);

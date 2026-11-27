@@ -1,6 +1,5 @@
 import { WeavaError } from '@weava/contracts';
 import type { Storage } from './storage.ts';
-import { updateRevisionReferences } from './media-reference-index.ts';
 import { mediaIdentity } from './paths.ts';
 
 export function mediaUsage(store: Storage, id: string) {
@@ -14,7 +13,6 @@ export function mediaUsage(store: Storage, id: string) {
   const paths = [...urls],
     marks = paths.map(() => '?').join(','),
     db = store.raw;
-  db.transaction(() => updateRevisionReferences(db))();
   const affected = `WITH RECURSIVE affected(id) AS (
     SELECT id FROM authored_media_refs WHERE scope='layout' AND path IN (${marks})
     UNION SELECT edge.id FROM authored_layout_edges edge JOIN affected a ON a.id=edge.target WHERE edge.scope='layout'

@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { escapeHtml as escape } from '../../runtime-common/src/html.ts';
 const require=createRequire(import.meta.url);
 const languages=new Set(['typescript','javascript','python','json','html','css','shellscript','sql','yaml']);
 let highlighter:ReturnType<typeof import('shiki/core')['createHighlighterCoreSync']>|undefined;
@@ -11,7 +12,6 @@ function languageHighlighter(lang:string){
   if(!highlighter.getLoadedLanguages().includes(lang))highlighter.loadLanguageSync(require('shiki/langs/'+lang+'.mjs').default);
   return highlighter;
 }
-const escape = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 const aliases: Record<string, string> = { ts: 'typescript', js: 'javascript', py: 'python', sh: 'shellscript', bash: 'shellscript', yml: 'yaml', xml: 'html' };
 export function renderCode(source: string, info = '', options: { lineNumbers?: boolean; highlight?: string } = {}) {
   const name = info.trim().split(/\s/)[0] || 'text', lang = aliases[name] ?? name;

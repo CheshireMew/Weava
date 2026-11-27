@@ -36,7 +36,10 @@ const mediaAudit = process.argv.includes('--audit-repairs') || process.argv.incl
 mkdirSync(output, { recursive: true });
 const sourcePaths = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: framework, encoding: 'utf8', windowsHide: true });
 assert.equal(sourcePaths.status, 0);
-const sourceFiles = sourcePaths.stdout.split('\0').filter((file) => file && /^(apps|packages|scripts|tests)\//.test(file) || ['package.json','pnpm-lock.yaml','tsconfig.json','vitest.config.ts'].includes(file)).sort();
+const sourceFiles = sourcePaths.stdout.split('\0').filter((file) =>
+  (file && /^(apps|packages|scripts|tests)\//.test(file) || ['package.json','pnpm-lock.yaml','tsconfig.json','vitest.config.ts'].includes(file))
+  && existsSync(join(framework, file)),
+).sort();
 const fingerprints = () => Object.fromEntries(sourceFiles.map((file) => [file, createHash('sha256').update(readFileSync(join(framework, file))).digest('hex')]));
 const sourceState = { head: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: framework, encoding: 'utf8', windowsHide: true }).stdout.trim(), files: fingerprints() };
 writeFileSync(join(output, 'source-state.json'), JSON.stringify(sourceState, null, 2));
@@ -88,6 +91,24 @@ async function api(action: string, value?: any) {
   const result = await response.json() as any;
   assert(response.ok, JSON.stringify(result)); return result;
 }
+async function waitFor(check: () => Promise<boolean>, label: string, timeout = 30000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('检查超时：' + label);
+}
+async function task(action: string, value: any) {
+  let job = await api(action, value);
+  await waitFor(async () => {
+    if (!['queued', 'running'].includes(job.status)) return true;
+    job = await api('job/' + job.id);
+    return false;
+  }, action);
+  assert.equal(job.status, 'complete', JSON.stringify(job));
+  return job.result;
+}
 async function cli(args: string[], instance = root) {
   return new Promise<any>((resolve, reject) => {
     const command = production ? [join(output, 'runtime/weava.mjs')] : ['--import', 'tsx', join(framework, 'packages/cli/src/index.ts')];
@@ -135,40 +156,42 @@ try {
   await page.screenshot({ path: join(output, 'page-2.png'), fullPage: true });
   evidence.browserPagination = [24, 9];
   await page.goto(origin + '/admin/');
-  await page.getByRole('heading', { name: '内容', exact: true }).waitFor();
-  await page.locator('.entry-list button').first().waitFor();
-  assert.equal(await page.locator('.entry-list button').count(), 25);
+  await page.getByRole('heading', { name: '文章', exact: true }).waitFor();
+  await page.locator('.publication-open').first().waitFor();
+  assert.equal(await page.locator('.publication-open').count(), 25);
   await page.getByRole('navigation', { name: '内容列表分页' }).getByRole('button', { name: '下一页' }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.entry-list button').length === 8);
+  await page.waitForFunction(() => document.querySelectorAll('.publication-open').length === 8);
   await page.getByRole('navigation', { name: '内容列表分页' }).getByRole('button', { name: '上一页' }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.entry-list button').length === 25);
+  await page.waitForFunction(() => document.querySelectorAll('.publication-open').length === 25);
   evidence.adminPagination = [25, 8];
-  await page.locator('.entry-list button').filter({ has: page.getByRole('heading', { name: 'Article 0', exact: true }) }).click();
+  await page.getByLabel('搜索内容', { exact: true }).fill('Article 0');
+  await page.locator('.publication-open').filter({ has: page.locator('.publication-title').filter({ hasText: /^Article 0$/ }) }).click();
+  await page.getByRole('button', { name: '设置分类', exact: true }).click();
   await page.getByLabel('写作', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('写作', { exact: true }).isChecked(), true);
+  await page.getByRole('button', { name: '关闭分类', exact: true }).click();
+  await page.getByRole('button', { name: '设置标签', exact: true }).click();
   await page.getByLabel('查找或新建标签').fill('浏览器标签');
   await page.getByRole('button', { name: '添加标签', exact: true }).click();
+  await page.getByRole('button', { name: '关闭标签', exact: true }).click();
   await page.getByLabel('内容标题').fill('未发布的文章改稿');
   await page.getByText('已保存', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '外观与导航', exact: true }).click();
+  await page.getByRole('button', { name: '返回内容列表', exact: true }).click();
+  await page.getByRole('button', { name: '网站设置', exact: true }).click();
   await page.getByLabel('名称', { exact: true }).fill('只发布的新站名');
-  await page.getByRole('button', { name: '发布设置', exact: true }).click();
-  await page.getByRole('heading', { name: '发布变更', exact: true }).waitFor();
-  assert.equal(await page.locator('.modal').getByText('未发布的文章改稿', { exact: true }).count(), 0);
+  await waitFor(async () => (await fetch(origin + '/').then((response) => response.text())).includes('只发布的新站名'), '网站设置自动生效');
   await page.screenshot({ path: join(output, 'settings-review.png'), fullPage: true });
-  await page.getByRole('button', { name: '确认发布', exact: true }).click();
-  await page.getByRole('heading', { name: '发布变更', exact: true }).waitFor({ state: 'hidden', timeout: 30000 });
   const publicAfter = await fetch(origin + '/api/v1/content?limit=100').then((response) => response.json()) as any[];
   assert.equal(publicAfter.find((entry) => entry.id === 'article-0')?.title, 'Article 0');
   assert.notEqual((await fetch(origin + '/__health').then((response) => response.json()) as any).releaseId, before);
   evidence.browserSettingsPublication = { publicArticleTitle: 'Article 0', siteName: '只发布的新站名', sourceWorkerCompleted: true };
-  await page.getByRole('button', { name: '内容', exact: true }).click();
+  await page.getByRole('button', { name: '文章', exact: true }).click();
   await page.getByLabel('搜索内容',{exact:true}).fill('未发布的文章改稿');
-  await page.locator('.entry-list button').filter({ has: page.getByRole('heading', { name: '未发布的文章改稿', exact: true }) }).click();
+  await page.locator('.publication-open').filter({ hasText: '未发布的文章改稿' }).click();
   await page.getByRole('button', { name: '发布', exact: true }).click();
-  await page.getByRole('heading', { name: '发布变更', exact: true }).waitFor();
+  await page.getByRole('dialog', { name: '发布变更', exact: true }).waitFor();
   await page.getByRole('button', { name: '确认发布', exact: true }).click();
-  await page.getByRole('heading', { name: '发布变更', exact: true }).waitFor({ state: 'hidden', timeout: 30000 });
+  await page.getByRole('dialog', { name: '发布变更', exact: true }).waitFor({ state: 'hidden', timeout: 30000 });
   const html = await fetch(origin + '/posts/0/').then((response) => response.text());
   assert(html.includes('未发布的文章改稿')); evidence.browserArticlePublication = true;
   const tagged = await fetch(origin + '/api/v1/content?tag=' + encodeURIComponent('浏览器标签')).then((response) => response.json()) as any[];
@@ -178,11 +201,11 @@ try {
   await page.getByRole('link', { name: '子导航', exact: true }).waitFor({ state: 'visible' });
   evidence.nestedNavigation = true;
   const exported = await api('export');
-  const dry = await api('import', { value: exported, options: { dryRun: true } });
+  const dry = await task('import', { value: exported, options: { dryRun: true } });
   assert.equal(dry.created.length, 0); assert.equal(dry.updated.length, 0);
   evidence.exchangeDryRun = { unchanged: dry.unchanged.length };
   const draft = await api('entry', { value: entrySchema.parse({ id: 'scheduled', kind: 'content', title: '选定的定时修订', path: '/scheduled/' }), revision: null });
-  const scheduled = await api('schedule', { id: draft.id, revision: draft.revision, dueAt: new Date(Date.now() + 2000).toISOString() });
+  const scheduled = await task('schedule', { id: draft.id, revision: draft.revision, dueAt: new Date(Date.now() + 2000).toISOString() });
   await api('entry', { value: { ...draft.value, title: '定时之后的工作稿' }, revision: draft.revision });
   let completed = false;
   for (let i = 0; i < 30; i++) {
@@ -198,7 +221,7 @@ try {
   evidence.scheduledPublication = { completed: true, selectedRevisionPublished: true, laterDraftPreserved: true };
   const file = join(output, 'exchange.json');
   await cli(['export', '--output', file]);
-  const imported = await cli(['import', '--input', file, '--dry-run']);
+  const imported = (await cli(['import', '--input', file, '--dry-run', '--wait'])).result;
   assert.equal(imported.created.length, 0); assert.equal(imported.updated.length, 0);
   const plans = await cli(['schedule', 'list']);
   assert.equal(plans.find((plan: any) => plan.id === scheduled.id).value.status, 'complete');
@@ -222,7 +245,7 @@ try {
   if (process.argv.includes('--cohesion')) evidence.cohesion = await checkCohesion({page,api,origin,output});
   if (process.argv.includes('--architecture')) evidence.architecture = await checkArchitectureRepairs({page,context,api,origin,root,output});
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(origin + '/admin/'); await page.getByRole('heading', { name: '内容', exact: true }).waitFor();
+  await page.goto(origin + '/admin/'); await page.getByRole('heading', { name: '文章', exact: true }).waitFor();
   await page.screenshot({ path: join(output, 'admin-mobile.png'), fullPage: true });
   assert.deepEqual(errors, []); evidence.browserErrors = errors;
   }

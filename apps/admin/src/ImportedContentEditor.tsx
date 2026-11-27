@@ -5,6 +5,7 @@ import { BlockProperties, type BlockCatalog } from './Blocks.tsx';
 import { patchBlock } from './block-tree.ts';
 import { useSelectors } from './Selectors.tsx';
 import { LoadingState } from './LoadingState.tsx';
+import { registerCompositionDocument } from './editor-composition.ts';
 import { allowFileDrop, clipboardImages, dropRange, hasDroppedFiles, selectionRange, UploadStatus, useFileUploads } from './file-drop.tsx';
 
 const Editor = lazy(() => import('./Editor.tsx').then(module => ({ default: module.Editor })));
@@ -21,6 +22,7 @@ export function HtmlPageText({ value, onChange, minHeight = 260, cleanFormatting
   };
   const frame = useRef<HTMLIFrameElement>(null), current = useRef({ value, onChange });
   const uploads = useFileUploads(), detach = useRef<() => void>(() => {});
+  const boundEditor = useRef<HTMLElement | null>(null);
   current.current = { value, onChange };
   const applied = useRef(value), selectedImage = useRef<HTMLImageElement | null>(null);
   const savedSelection = useRef<Range | null>(null), observer = useRef<ResizeObserver | null>(null);
@@ -74,9 +76,12 @@ export function HtmlPageText({ value, onChange, minHeight = 260, cleanFormatting
       onLoad={() => {
         const editor = body(), doc = frame.current?.contentDocument;
         if (!editor || !doc) return;
+        if (boundEditor.current === editor) return;
         // Keep source bytes unchanged until an actual editing event occurs.
         if (current.current.value !== initial) editor.innerHTML = displayHtml(current.current.value);
         detach.current();
+        boundEditor.current = editor;
+        const detachComposition = registerCompositionDocument(doc);
         const over = (event: DragEvent) => { if (allowFileDrop(event)) editor.classList.add('is-file-dragging'); };
         const leave = () => editor.classList.remove('is-file-dragging');
         const upload = (files: File[], range: Range) => {
@@ -107,7 +112,7 @@ export function HtmlPageText({ value, onChange, minHeight = 260, cleanFormatting
           upload(files, selectionRange(doc, editor));
         };
         editor.addEventListener('dragover', over); editor.addEventListener('dragleave', leave); editor.addEventListener('drop', drop, true); editor.addEventListener('paste', paste, true);
-        detach.current = () => { editor.removeEventListener('dragover', over); editor.removeEventListener('dragleave', leave); editor.removeEventListener('drop', drop, true); editor.removeEventListener('paste', paste, true); };
+        detach.current = () => { detachComposition(); editor.removeEventListener('input', changed); editor.removeEventListener('dragover', over); editor.removeEventListener('dragleave', leave); editor.removeEventListener('drop', drop, true); editor.removeEventListener('paste', paste, true); };
         editor.addEventListener('input', changed);
         editor.addEventListener('click', event => {
           if ((event.target as Element).closest('a')) event.preventDefault();

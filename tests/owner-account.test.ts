@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { Site } from '../packages/core/src/site.ts';
 import { totpCode,totpStep } from '../packages/core/src/two-factor.ts';
 import { createBackup,copyVerifiedBackup } from '../packages/core/src/backup.ts';
+import {legacyStorage} from './fixtures/legacy-storage.ts';
 const base=(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests')+'/owner-'+Date.now();
 const password='owner-password-for-test';
 function create(name:string){const site=new Site(join(base,name));site.setOwner(password);return site;}
@@ -84,7 +85,7 @@ it('does not issue a session when a password changes during password verificatio
 });
 it('upgrades a version five database without invalidating its existing session',async()=>{
   const root=join(base,'legacy'),site=create('legacy');const token=await site.login(password);site.close();
-  const db=new Database(join(root,'weava.sqlite'));db.exec('DROP TABLE owner_sessions; DROP TABLE owner_security_events; DROP TABLE owner_auth_failures; DELETE FROM schema_migrations WHERE version>=6;');db.close();
+  const db=new Database(join(root,'weava.sqlite'));legacyStorage(db,5);db.close();
   const upgraded=new Site(root,{mode:'migrate'});try{expect(upgraded.authenticate(token)).toBe(true);expect(upgraded.auth.account(token).sessions[0].current).toBe(true);}finally{upgraded.close();}
 });
 it('includes the encryption key in a complete backup and restores working recovery codes',async()=>{

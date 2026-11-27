@@ -1,15 +1,17 @@
 import { programCommand } from '../../runtime-common/src/program-command.ts';
 import {spawn} from 'node:child_process';
-import {existsSync,mkdirSync,copyFileSync,readFileSync,writeFileSync,readdirSync,lstatSync,renameSync,statSync,symlinkSync} from 'node:fs';
-import {join,resolve,relative,dirname} from 'node:path';
+import {existsSync,mkdirSync,copyFileSync,readFileSync,writeFileSync,statSync} from 'node:fs';
+import {join,resolve,dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {DatabaseSync,backup} from 'node:sqlite';
-import {atomic,json,hash,inspect,descriptor,deployment,selected,loadInstallation,updateInstallation,programFor,canonical,inside,noDirectoryLink,type Program} from './state.ts';
-import {allFeatures,siteDescriptorSchema,deploymentSchema,validateFeatures,type Installation,type FeatureId} from '../../contracts/src/installation.ts';
+import {DatabaseSync} from 'node:sqlite';
+import { mutableFiles, workspaceFiles as files, snapshotMutableFiles, copyPreflightResources } from './workspace-files.ts';
+import {atomic,json,hash,inspect,descriptor,loadInstallation,updateInstallation,programFor,canonical,inside,noDirectoryLink,type Program} from './state.ts';
+import {allFeatures,siteDescriptorSchema,deploymentSchema,validateFeatures,type FeatureId} from '../../contracts/src/installation.ts';
 import {assertSpace,authoredFingerprint,recoverFiles} from './recovery.ts';
 import {repairSiteBuildLink} from './relink.ts';
 import {siteStamp} from './public-inventory.ts';
+import {extensionUpdateTargets,refreshExtensions} from './extension-update.ts';
 const leaseScope=new AsyncLocalStorage<Record<string,string>>();
 export async function withLease<T>(home:string,root:string,p:Program,fn:()=>Promise<T>):Promise<T>{
  const node=loadInstallation(home).node;
@@ -27,7 +29,7 @@ export function run(program:Program,node:string,entry:string,args:string[],env:R
     failureMessage: '程序操作失败：', invalidMessage: '程序未返回有效 JSON：',
   });
 }
-export function selection(installationRoot:string,p:Program,siteBuildId?:string,siteBuildHash?:string){return deploymentSchema.parse({version:2,programId:p.manifest.id,manifestHash:p.manifestHash,siteBuildId,siteBuildHash,installationRoot,selectedAt:new Date().toISOString()});}
+export function selection(installationRoot:string,p:Program,siteBuildId?:string,siteBuildHash?:string,previous?:string){const prior=previous&&existsSync(join(previous,'program.json'))?json(join(previous,'program.json')):null;const assetProgramIds=prior?.version===2?[...new Set([prior.programId,...(prior.assetProgramIds??[])])].filter(id=>id!==p.manifest.id):undefined;return deploymentSchema.parse({version:2,programId:p.manifest.id,manifestHash:p.manifestHash,siteBuildId,siteBuildHash,installationRoot,assetProgramIds,selectedAt:new Date().toISOString()});}
 export async function createSite(home:string,id:string,options:{path?:string;port:number;template:string;theme?:string;program?:string;domain?:string}){
   const install=loadInstallation(home),p=programFor(install,options.program),root=resolve(options.path??join(install.sitesRoot,id));
   if(install.sites[id]||existsSync(join(root,'site.json'))||existsSync(join(root,'weava.sqlite')))throw new Error('网站已经存在，不能使用模板覆盖。');
@@ -46,27 +48,15 @@ export async function createSite(home:string,id:string,options:{path?:string;por
 }
 export function writeLauncher(home:string,root:string){
   const command=join(home,'weava.cmd').replaceAll('%','%%');
-  writeFileSync(join(root,'start.bat'),'@echo off\r\nsetlocal\r\nchcp 65001 >nul\r\ncall "'+command+'" --human --site "%~dp0." site start\r\nset "weavaExit=%ERRORLEVEL%"\r\npause\r\nexit /b %weavaExit%\r\n');
+  writeFileSync(join(root,'start.bat'),'@echo off\r\nsetlocal\r\nchcp 65001 >nul\r\necho 正在启动\r\necho(\r\ncall "'+command+'" --human --site "%~dp0." site start\r\nset "weavaExit=%ERRORLEVEL%"\r\npause\r\nexit /b %weavaExit%\r\n');
 }
-function files(root:string,base=root):string[]{
-  if(!existsSync(root))return [];
-  return readdirSync(root).flatMap(name=>{const path=join(root,name),s=lstatSync(path);if(s.isSymbolicLink())return [];return s.isDirectory()?files(path,base):[relative(base,path)];});
-}
-const mutableFiles=['weava.sqlite','analytics.sqlite','business.sqlite','site.json','program.json','cli-token','account.key','start.bat'];
 export async function onlineWorkspace(home:string,root:string,p:Program,buildId?:string,buildHash?:string){
  const install=loadInstallation(home),id=json(join(root,'site.json')).id;
  const work=join(install.backupRoot,id,'preflight-'+randomUUID());mkdirSync(work,{recursive:true});
  assertSpace(work,mutableFiles.filter(n=>existsSync(join(root,n))).reduce((n,f)=>n+statSync(join(root,f)).size,0));
- for(const name of mutableFiles){const source=join(root,name);if(!existsSync(source))continue;
-  if(name.endsWith('.sqlite')){const db=new DatabaseSync(source,{readOnly:true});try{await backup(db,join(work,name));}finally{db.close();}}
-  else copyFileSync(source,join(work,name));
- }
- for(const dir of ['extensions','themes','imports'])for(const rel of files(join(root,dir))){
-  if(dir==='imports'&&!/\.(json|css|js|mjs)$/i.test(rel))continue;
-  const source=join(root,dir,rel);if(statSync(source).size>16*1024*1024)throw new Error('预检资料超过小文件限制：'+rel);
-  const target=join(work,dir,rel);mkdirSync(dirname(target),{recursive:true});copyFileSync(source,target);
- }
- const stamp=siteStamp(work);atomic(join(work,'program.json'),selection(home,p,buildId,buildHash));
+ await snapshotMutableFiles(root,work);
+ copyPreflightResources(root,work);
+ const stamp=siteStamp(work);atomic(join(work,'program.json'),selection(home,p,buildId,buildHash,root));
  return {root:work,stamp};
 }
 export async function checkWorkspace(home:string,source:string,work:string,p:Program){
@@ -77,10 +67,7 @@ export async function checkpoint(home:string,root:string){
   const folder=join(install.backupRoot,id,'update-'+randomUUID());mkdirSync(folder,{recursive:true});
   assertSpace(folder,mutableFiles.filter(n=>existsSync(join(root,n))).reduce((n,f)=>n+statSync(join(root,f)).size,0)*2);
   const entries:{path:string;hash:string}[]=[];
-  for(const name of mutableFiles){
-    const source=join(root,name);if(!existsSync(source))continue;
-    if(name.endsWith('.sqlite')){const db=new DatabaseSync(source,{readOnly:true});try{await backup(db,join(folder,name));}finally{db.close();}}
-    else copyFileSync(source,join(folder,name));
+  for(const name of await snapshotMutableFiles(root,folder)){
     entries.push({path:name,hash:hash(readFileSync(join(folder,name)))});
   }
   for(const name of files(join(root,'extensions')).map(p=>'extensions/'+p)){
@@ -92,24 +79,17 @@ export async function checkpoint(home:string,root:string){
 }
 export function restoreCheckpoint(folder:string,root:string){ return recoverFiles(folder,root); }
 export async function preflight(home:string,root:string,p:Program,point:string,buildId?:string,buildHash?:string){
-  const install=loadInstallation(home),work=join(point,'check');mkdirSync(work,{recursive:true});
+  const work=join(point,'check');mkdirSync(work,{recursive:true});
   for(const name of mutableFiles)if(existsSync(join(point,name)))copyFileSync(join(point,name),join(work,name));
-  for(const dir of ['extensions','themes','imports']){
-    const base=join(root,dir);
-    for(const rel of files(base)){
-      if(dir==='imports'&&!/\.(json|css|js|mjs)$/i.test(rel))continue;
-      const source=join(base,rel);if(statSync(source).size>16*1024*1024)throw new Error('预检所需资料过大，请先缩小或适配读取入口：'+rel);
-      const target=join(work,dir,rel);mkdirSync(dirname(target),{recursive:true});copyFileSync(source,target);
-    }
-  }
-  atomic(join(work,'program.json'),selection(home,p,buildId,buildHash));
-  return run(p,install.node,'check.mjs',[work],{WEAVA_MAINTENANCE_ROOT:'',WEAVA_MAINTENANCE_TOKEN:'',WEAVA_SITE:work,WEAVA_DATABASE_MODE:'migrate',WEAVA_RESOURCE_ROOT:root,WEAVA_SITE_BUILDS_ROOT:join(root,'site-builds'),WEAVA_MANAGED_UPDATE:'1',WEAVA_EXTERNAL_RECOVERY:'1'});
+  copyPreflightResources(root,work);
+  atomic(join(work,'program.json'),selection(home,p,buildId,buildHash,root));
+  return checkWorkspace(home,root,work,p);
 }
 export async function migrate(home:string,root:string,p:Program,skipRender=false){
   const install=loadInstallation(home);
   return run(p,install.node,'check.mjs',[root],{WEAVA_SITE:root,WEAVA_DATABASE_MODE:'migrate',WEAVA_MANAGED_UPDATE:'1',WEAVA_EXTERNAL_RECOVERY:'1',WEAVA_SKIP_RENDER:skipRender?'1':'0'});
 }
-export interface OnlinePreparation{stamp:string;rehearsal:{migrationFiles?:string[]};work:string;operation:string}
+export interface OnlinePreparation{stamp:string;rehearsal:{migrationFiles?:string[]};work:string;operation:string;refreshExtensions?:string[]}
 export async function adoptSite(home:string,root:string,id:string,programId?:string,siteBuildId?:string,prepared?:OnlinePreparation){
   const install=loadInstallation(home),p=programFor(install,programId),before=inspect(root);
   if(!before.exists)throw new Error('站点尚未初始化，请使用 site create。');
@@ -137,9 +117,10 @@ export async function adoptSite(home:string,root:string,id:string,programId?:str
   atomic(journal,{version:1,status:'prepared',root,point,programId:p.manifest.id,before,createdAt:new Date().toISOString(),online:prepared});
   try{
     const rehearsal=prepared?.rehearsal??await preflight(home,root,p,point,buildId,buildHash);
-    const recovery=json(join(point,'recovery.json'));recovery.absent.push(...(rehearsal.migrationFiles??[]).filter((file:string)=>!existsSync(inside(root,file))));atomic(join(point,'recovery.json'),recovery);
+    const recovery=json(join(point,'recovery.json'));recovery.absent.push(...[...(rehearsal.migrationFiles??[]),...extensionUpdateTargets(p,prepared?.refreshExtensions??[])].filter((file:string)=>!existsSync(inside(root,file))));atomic(join(point,'recovery.json'),recovery);
     atomic(journal,{version:1,status:'migrating',root,point,programId:p.manifest.id,before,online:prepared});
-    atomic(join(root,'program.json'),selection(home,p,buildId,buildHash));
+    if(prepared?.refreshExtensions?.length)refreshExtensions(p,root,prepared.refreshExtensions);
+    atomic(join(root,'program.json'),selection(home,p,buildId,buildHash,root));
     await migrate(home,root,p,!!prepared);atomic(join(root,'site.json'),config);
     const after=inspect(root);if(after.releaseId!==before.releaseId||JSON.stringify(authoredFingerprint(root,Object.keys(fingerprint.account)))!==JSON.stringify(fingerprint))throw new Error('迁入改变了已有内容、账户或公开版本。');
     updateInstallation(home,value=>{if(value.sites[id]&&canonical(value.sites[id].root)!==canonical(root))throw new Error('网站编号已在接管期间登记到其他目录。');value.sites[id]={...value.sites[id],root,autostart:value.sites[id]?.autostart??false};});writeLauncher(home,root);

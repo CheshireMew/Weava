@@ -1,4 +1,4 @@
-import { entryLabel,entryIdAtPath,commentEntryIds } from '../../../../packages/core/src/admin-content.ts';
+import { commentEntryLabels, entryIdAtPath, commentEntryIds } from '@weava/core/content';
 import type { AdminHandlers, ApiServices } from './types.ts';
 export function commentsHandlers(services: Pick<ApiServices, 'site' | 'engagement'>) {
   const { site, engagement } = services;
@@ -14,10 +14,11 @@ export function commentsHandlers(services: Pick<ApiServices, 'site' | 'engagemen
         Number(url.searchParams.get('page')) || 1,
         {query:query.q,matchingEntryIds,author:query.author,entryId,start:query.start,end:query.end},
       );
+      const labels = commentEntryLabels(site, result.items.map(comment => comment.entryId));
       return {
         ...result,
         items: result.items.map((comment) => {
-          return { ...comment, ...entryLabel(site, comment.entryId) };
+          return { ...comment, ...(labels.get(comment.entryId) ?? { title: comment.entryId, path: '' }) };
         }),
       };
     },

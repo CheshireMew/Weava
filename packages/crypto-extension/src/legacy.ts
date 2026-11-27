@@ -9,7 +9,7 @@ export default async function (context: any) {
   const { site, analytics } = context,
     state = cryptoState(site.root);
   const refresh = sourceRefresher(state),
-    route = cryptoRoutes(state, true);
+    route = cryptoRoutes(state, true,context.remoteMediaResponse);
   let timer: ReturnType<typeof setInterval> | undefined;
   return {
     id: 'crypto-blacknico',

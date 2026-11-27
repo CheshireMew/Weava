@@ -5,12 +5,13 @@ import {EntryActions} from './EntryActions.tsx';
 import {ScheduleSummary} from './ScheduleSummary.tsx';
 
 const date = (value: string) => new Date(value).toLocaleDateString('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' });
-function valueFor(row: any, key: string) {
+function valueFor(row: any, key: string, field?: { optionLabels?: Record<string, string> }) {
   const value = key === 'updatedAt' ? row.updatedAt : key === 'publishedAt' ? row.value.publishedAt : row.value.fields?.[key];
   if (value === undefined || value === null || value === '') return '—';
   if (key === 'updatedAt' || key === 'publishedAt') return date(value);
   if (Array.isArray(value)) return value.length + ' 项';
   if (typeof value === 'boolean') return value ? '是' : '否';
+  if (field?.optionLabels?.[String(value)]) return field.optionLabels[String(value)];
   return typeof value === 'object' ? '字段组' : String(value);
 }
 
@@ -45,7 +46,7 @@ export function ContentEntries({ model, selectable = false, showType = false }: 
             {published && row.metrics && <span className="publication-metrics">
               {([['likes',Heart,'点赞'],['comments',MessageCircle,'评论'],['views',Eye,'浏览量']] as const).map(([key,Icon,label]) => row.metrics[key] !== undefined && <span key={key} aria-label={label+'：'+row.metrics[key]} title={label}><Icon size={15} aria-hidden="true"/>{row.metrics[key].toLocaleString('zh-CN')}</span>)}
             </span>}
-            {custom.length > 0 && <span className="publication-custom">{custom.map(key => <span key={key}>{type?.fields.find((field: any) => field.key === key)?.label ?? key}：{valueFor(row, key)}</span>)}</span>}
+            {custom.length > 0 && <span className="publication-custom">{custom.map(key => { const field = type?.fields.find((field: any) => field.key === key); return <span key={key}>{field?.label ?? key}：{valueFor(row, key, field)}</span>; })}</span>}
           </span>
         </button>
         {!!row.schedules?.length&&<ScheduleSummary items={row.schedules} timezone={model.timezone} onError={model.actions.setError}/>}

@@ -4,7 +4,7 @@ import { HtmlPageText } from './ImportedContentEditor.tsx';
 import { useSelectors } from './Selectors.tsx';
 
 type Advertisement = NonNullable<Advertisements[AdvertisementPosition]>;
-const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+import { escapeHtml as escape } from '../../../packages/runtime-common/src/html.ts';
 
 // Keep legacy HTML byte-for-byte. Structured ads are converted only after an edit.
 function advertisementSource(slot: Advertisement) {

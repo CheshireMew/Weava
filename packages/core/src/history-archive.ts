@@ -7,7 +7,7 @@ import {digest,now,uuid} from '../../runtime-common/src/identity.ts';
 import {inside} from '../../runtime-common/src/paths.ts';
 import {SCHEMA_VERSION} from './schema-version.ts';
 import {atomicJson} from '../../runtime-common/src/files.ts';
-import {loadRelease,storeRelease} from './publication-store.ts';
+import {loadRelease,restoreReleaseStorage} from './publication-store.ts';
 
 import {digestFile,jsonLines} from './file-io.ts';
 import {indexRevisionMedia} from './media-reference-index.ts';
@@ -123,7 +123,7 @@ export function restoreHistoryArchive(site: Site,id: string) {
     for (const row of releases) {
       const current = db.prepare('SELECT data FROM releases WHERE id=?').get(row.id) as any;
       if (current) { if (current.data !== row.data) throw new WeavaError('归档公开版本与当前版本冲突。',409); continue; }
-      storeRelease(db,loadRelease(db,row.data)); restoredReleases++;
+      restoreReleaseStorage(db,row.data); restoredReleases++;
     }
     return {id,restoredReleases,restoredRevisions,currentReleaseId:site.store.state('release')};
   }).immediate();

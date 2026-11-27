@@ -25,10 +25,12 @@ export function checkModuleBoundaries() {
     'packages/site-runtime/src',
     'packages/crypto-extension/src',
     'packages/crypto-migration/src',
+    'packages/crypto-migration/compat',
     'apps/admin/src',
     'apps/web/src',
   ])
     walk(root);
+  files.push('packages/crypto-extension/program-package.ts');
   const paths = new Set(files),
     edges = new Map<string, string[]>();
   for (const file of files) {

@@ -12,7 +12,7 @@ import {renderEntryTemplate} from '../packages/core/src/render.ts';
 const post = (id: string, extra = {}): PublishedEntry => ({ ...entrySchema.parse({ id, title: id, path: '/' + id + '/', kind: 'content', status: 'published', document: { version: 1, format: 'markdown', source: '正文第一段。' }, ...extra }), html: '<p>正文第一段。</p>', publishedAt: '2026-11-01T00:00:00Z', modifiedAt: '2026-11-01T00:00:00Z', revisionId: 1 });
 it('allows an untitled working draft while requiring a title for publication',()=>{
  const value=entrySchema.parse({id:'draft',kind:'page',path:'/draft/',title:'',document:{version:1,format:'markdown',source:'正文草稿'}});
- const site={store:{get:()=>null},settings:()=>({value:defaultSettings}),validateBlocks:()=>{},fieldWidgets:{}} as any;
+ const site={entryStore:{get:()=>null,type:()=>null},settings:()=>({value:defaultSettings}),validateBlocks:()=>{},fieldWidgets:{}} as any;
  expect(checkEntry(site,value,{required:false}).valid).toBe(true);
  expect(checkEntry(site,value).errors).toContainEqual({path:'title',message:'请填写标题。',code:'required'});
 });
@@ -43,7 +43,7 @@ it('carries structured sidebar and ads through settings validation and protects 
   expect([...mediaReferencesIn(settings)]).toContain('/media/ad.png');
 });
 it('applies visual image focus to rendered responsive images without discarding existing styling', () => {
-  const site = { store: { state: () => '1', get: () => ({ value: { width: 1200, height: 800, focalPoint: { x: 20, y: 75 }, derivatives: [{ url: '/media/small.webp', width: 640 }, { url: '/media/large.webp', width: 1200 }] } }) } } as any;
+  const site = { media: { version: () => '1', get: () => ({ value: { width: 1200, height: 800, focalPoint: { x: 20, y: 75 }, derivatives: [{ url: '/media/small.webp', width: 640 }, { url: '/media/large.webp', width: 1200 }] } }) } } as any;
   const src = '/media/123456789012345678901234.png';
   expect(imageAttributes(site, src)).toMatchObject({ src: '/media/large.webp', style: 'object-position:20% 75%' });
   const html = responsiveImages(site, '<img src="' + src + '" style="border:0">');

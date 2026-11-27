@@ -13,6 +13,7 @@ export type SiteDescriptor = z.infer<typeof siteDescriptorSchema>;
 export const deploymentSchema = z.object({
   version:z.literal(2),programId:z.string().min(1),manifestHash:z.string().regex(/^[a-f0-9]{64}$/),
   siteBuildId:z.string().optional(),siteBuildHash:z.string().optional(),selectedAt:z.string(),installationRoot:z.string().min(1),
+  assetProgramIds:z.array(z.string().min(1)).optional(),
 });
 export type Deployment = z.infer<typeof deploymentSchema>;
 export const staticRouteSchema = z.object({

@@ -1,6 +1,6 @@
 import { load } from 'cheerio';
 import sanitizeHtml from 'sanitize-html';
-import { BoundedCache } from '../../../packages/core/src/cache.ts';
+import { BoundedCache } from '@weava/core/runtime';
 
 const cache = new BoundedCache<string, string | null>(32, 256 * 1024);
 const tags = [...sanitizeHtml.defaults.allowedTags, 'style', 'img', 'picture', 'source'];

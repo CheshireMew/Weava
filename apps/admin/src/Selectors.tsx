@@ -7,7 +7,7 @@ import { MediaUploadList, startMediaUploads, useMediaUploads } from './media-upl
 import { useDebouncedValue } from './useDebouncedValue.ts';
 import { useAdminQuery } from './useAdminQuery.ts';
 import { LoadingState } from './LoadingState.tsx';
-import { useMediaOptimizationRefresh } from './useMediaLibrary.ts';
+import { useMediaQuery } from './useMediaQuery.ts';
 import type { ApiOutput } from '@weava/contracts/api';
 
 export interface SelectedMedia {
@@ -56,8 +56,8 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
     [addressError, setAddressError] = useState('');
   const searchTerm = useDebouncedValue(q);
   const [group, setGroup] = useState('');
-  const groupQuery = useAdminQuery<any[]>(picker?.type === 'media' ? 'media/groups' : null);
-  const groups = groupQuery.data ?? [];
+  const media = useMediaQuery({ searchTerm, kind: picker?.kind, group, page, setPage, pageSize: 18, enabled: picker?.type === 'media' });
+  const { groupQuery, groups } = media;
   const fileInput = useRef<HTMLInputElement>(null),
     pending = useRef<Picker | null>(null);
   useEffect(
@@ -95,8 +95,6 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
       q: searchTerm,
       page: String(page),
       pageSize: '18',
-      ...(picker?.type === 'media' && group ? { group } : {}),
-      ...(picker?.kind ? { kind: picker.kind } : {}),
       ...(picker?.reference?.referenceTypes
         ? { types: picker.reference.referenceTypes.join(',') }
         : {}),
@@ -104,12 +102,12 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
         ? { filters: JSON.stringify(picker.reference.referenceFilters) }
         : {}),
     });
-  const query = useAdminQuery<any>(picker ? `${picker.type === 'media' ? 'media/query?' : picker.reference ? 'references/query?' : 'entries/query?'}${params()}` : null);
+  const contentQuery = useAdminQuery<any>(picker?.type === 'content' ? `${picker.reference ? 'references/query?' : 'entries/query?'}${params()}` : null);
+  const query = picker?.type === 'media' ? media.queryResult : contentQuery;
   const suggestions = useAdminQuery<ApiOutput<'internalLinkSuggestions'>>(picker?.link && !q && page === 1 ? 'seo/internal-links?' + new URLSearchParams(picker.link) : null);
   const suggested = suggestions.data ?? [];
   const suggestedIds = new Set(suggested.map(item => item.id));
   const result = query.data ?? { items: [], total: 0, pages: 0 }, loading = query.loading;
-  useMediaOptimizationRefresh(result.items, query.refresh);
   useEffect(() => { setError(query.error || groupQuery.error); }, [query.error, groupQuery.error]);
   const uploadItems = uploads.filter(item => (!picker?.kind || mediaKind(item.name) === picker.kind)
     && (!group || (group === '__ungrouped__' ? !item.groupId : item.groupId === group))
@@ -211,9 +209,7 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
           </div>
           <div className="selector-results">
           {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
+            <div className="error" role="alert"><p>{error}</p><button type="button" disabled={query.pending || groupQuery.pending} onClick={() => { void Promise.allSettled([query.refresh(), groupQuery.refresh()]); }}>重试</button></div>
           )}
           {!!suggested.length && <section className="seo-link-suggestions" aria-label="相关内容">
             <h3>相关内容</h3>
@@ -259,7 +255,7 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
               </button>
             ))}
           </div>
-          {!loading && !error && !result.total && (
+          {!loading && !error && !result.total && !uploadItems.length && !suggested.length && (
             <p role="status">
               {q
                 ? '没有匹配的内容，请换个关键词。'

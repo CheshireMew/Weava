@@ -1,7 +1,7 @@
 ---
 import {textFor} from '@weava/contracts';
 import type {PublishedEntry} from '@weava/contracts';
-import {searchPresentation} from '../../../../packages/core/src/search-presentation.ts';
+import { searchPresentation } from '@weava/core/render';
 interface Props {results:PublishedEntry[]; pagination:{page:number;pages:number;total:number;previous:string|null;next:string|null}; language:string;}
 const {results,pagination,language}=Astro.props;
 const t=textFor(language);

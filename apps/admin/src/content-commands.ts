@@ -36,7 +36,7 @@ export function contentCommands({ editor, library, refresh, notify,onError=notif
     const row = await persist();
     if (row && !row.revision) throw new Error('请先填写标题或正文。');
     if (row && current()?.id === row.id)
-      editor.setPreview('/__preview/' + row.id + '?revision=' + row.revision);
+      editor.setPreview('/__preview/' + encodeURIComponent(row.id) + '?revision=' + row.revision);
   }
   async function openLocalDrafts() {
     const row = current();
@@ -127,11 +127,13 @@ export function contentCommands({ editor, library, refresh, notify,onError=notif
       dueAt,
     }),()=>{});
     editor.setScheduleDueAt('');
+    await editor.refreshSchedules();
     refreshDisplay();
     notify('定时发布已安排');
   }
   async function changeSchedule(action: 'cancel' | 'retry', id: string, revision: number) {
     await api(`schedule/${action}`, { id, revision });
+    await editor.refreshSchedules();
     refreshDisplay();
   }
   return {

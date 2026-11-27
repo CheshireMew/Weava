@@ -1,4 +1,4 @@
-import {EventQueue} from '../../../../packages/core/src/site-events.ts';
+import { EventQueue } from '@weava/core/operations';
 import type {ApiServices,AdminHandlers} from './types.ts';
 export function eventHandlers({site}:Pick<ApiServices,'site'>){
   const queue=new EventQueue(site);

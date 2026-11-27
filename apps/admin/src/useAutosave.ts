@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { isEditorComposing, registerCompositionDocument, subscribeComposition } from './editor-composition.ts';
 import type { EditableRecord, EditSession } from './edit-session.ts';
 import { connectionFailure, connectionOnline, retryConnection } from './connection-recovery.ts';
 
@@ -29,7 +30,7 @@ export function useAutosave<R extends EditableRecord>(
   const running = useRef<Promise<R | null> | null>(null);
   const recovery = useRef<(() => void) | undefined>(undefined), attempts = useRef(0);
   const [online, setOnline] = useState(connectionOnline);
-  const [composing, setComposing] = useState(false);
+  const composing = useSyncExternalStore(subscribeComposition, isEditorComposing);
   const canRetry = useRef(false);
   canRetry.current = enabled && !composing && !config.paused;
   const [state, setState] = useState<{ phase: SavePhase; error: string }>({
@@ -94,14 +95,7 @@ export function useAutosave<R extends EditableRecord>(
   }, []);
   useEffect(() => {
     if (!enabled) return;
-    const start = () => setComposing(true),
-      end = () => setComposing(false);
-    document.addEventListener('compositionstart', start);
-    document.addEventListener('compositionend', end);
-    return () => {
-      document.removeEventListener('compositionstart', start);
-      document.removeEventListener('compositionend', end);
-    };
+    return registerCompositionDocument(document);
   }, [enabled]);
   const record = session.record;
   const ready = !!record && (!config.ready || config.ready(record));
@@ -119,7 +113,7 @@ export function useAutosave<R extends EditableRecord>(
     });
     if (online && ready && !composing && !config.paused)
       timer.current = setTimeout(() => {
-        void flushRef.current().catch(() => {});
+        if (!isEditorComposing()) void flushRef.current().catch(() => {});
       }, latest.current.delay ?? 800);
     return clearTimer;
   }, [enabled, session, record?.id, record?.value, ready, composing, config.paused, online]);

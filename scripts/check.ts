@@ -9,4 +9,7 @@ if(result.status!==0)process.exit(result.status??1);
 const docs=spawnSync(process.execPath,['--import','tsx',resolve('scripts/generate-api-docs.ts'),'--check'],{windowsHide:true,stdio:'inherit'});
 if(docs.error)throw docs.error;
 if(docs.status!==0)process.exit(docs.status??1);
+const dependencies=spawnSync(process.execPath,['--import','tsx',resolve('scripts/dependencies.ts'),'--check'],{windowsHide:true,stdio:'inherit'});
+if(dependencies.error)throw dependencies.error;
+if(dependencies.status!==0)process.exit(dependencies.status??1);
 if(!await checkTemplates())process.exitCode=1;

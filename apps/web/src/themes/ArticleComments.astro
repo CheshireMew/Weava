@@ -1,6 +1,6 @@
 ---
 import {textFor} from '@weava/contracts';
-import type { ArticleComment } from '@weava/core';
+import type { ArticleComment } from '@weava/core/engagement';
 interface Props { allowComments?: boolean; items: ArticleComment[]; hasMore: boolean; language: string; timezone: string; guestbook?: boolean; }
 const { items, hasMore, language, timezone, allowComments = true, guestbook = false } = Astro.props;
 const t=textFor(language);

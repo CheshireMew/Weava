@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {load} from 'cheerio';
-import {BoundedCache} from '../../../../packages/core/src/cache.ts';
+import { BoundedCache } from '@weava/core/runtime';
 
 interface Body {parts:string[];byline:boolean}
 const bodies=new BoundedCache<string,Body>(64,16*1024*1024);

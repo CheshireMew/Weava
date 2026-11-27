@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $frameworkRoot = Split-Path -Parent $PSScriptRoot
 $nodePath = if ($env:WEAVA_NODE) { $env:WEAVA_NODE } else { 'D:\Tools\NodeJS\node.exe' }
 if (!(Test-Path -LiteralPath $nodePath)) { throw '请先准备 Node 24，并通过 WEAVA_NODE 指定 node.exe。' }

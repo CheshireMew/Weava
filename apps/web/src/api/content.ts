@@ -1,28 +1,10 @@
-import {
-  checkEntry,
-  contentQuery,
-  entryChanges,
-  entryRevision,
-  mergeEntry,
-  queryReferences,
-  saveMergedEntry,
-} from '@weava/core';
-import { adminEntry, queryAdminEntries } from '../../../../packages/core/src/admin-content.ts';
+import { checkEntry, contentQuery, entryChanges, entryRevision, mergeEntry, queryReferences, saveMergedEntry } from '@weava/core/content';
+import { adminEntry, queryAdminEntries } from '@weava/core/content';
 
-import {
-  contentViews,
-  createContent,
-  creationTemplates,
-  writingSnippets,
-  saveWritingSnippet,
-  duplicateContent,
-  saveContentView,
-  saveCreationTemplate,
-  structuredBody,
-} from '@weava/core';
+import { contentViews, createContent, creationTemplates, writingSnippets, saveWritingSnippet, duplicateContent, saveContentView, saveCreationTemplate, structuredBody } from '@weava/core/content';
 
-import { applyBulkEdit, previewBulkEdit } from '@weava/core';
-import {trashedContent,restoreTrashedContent,purgeTrashedContent} from '@weava/core';
+import { applyBulkEdit, previewBulkEdit } from '@weava/core/content';
+import { trashedContent, restoreTrashedContent, purgeTrashedContent } from '@weava/core/content';
 
 import type { AdminHandlers, ApiServices } from './types.ts';
 export function contentHandlers(

@@ -2,54 +2,45 @@
 import {textFor} from '@weava/contracts';
 import SiteLocale from '../components/SiteLocale.astro';
 import type {Release,PublishedEntry} from '@weava/contracts';
-import type {PageMetadata} from '@weava/core';
-import {load} from 'cheerio';
-interface Props {release:Release;entry?:PublishedEntry;metadata:PageMetadata;preview:boolean;missing:boolean;results?:PublishedEntry[];searchPagination:{page:number;pages:number;total:number;previous:string|null;next:string|null}}
+import type { PageMetadata } from '@weava/core/seo';
+import type {LibraryPage} from './library-page.ts';
+import type { Engagement } from '@weava/core/engagement';
+interface Props {release:Release;entry?:PublishedEntry;prepared:LibraryPage;headerRegion:string;footerRegion:string;beforeRegion:string;afterRegion:string;discussion:ReturnType<Engagement['summary']>|null;metadata:PageMetadata;preview:boolean;missing:boolean;results?:PublishedEntry[];searchPagination:{page:number;pages:number;total:number;previous:string|null;next:string|null}}
 import SeoHead from '../components/SeoHead.astro';
 import SearchResults from '../components/SearchResults.astro';
 import Advertisement from '../components/Advertisement.astro';
 import SiteInfoLinks from '../components/SiteInfoLinks.astro';
 import ArticleActions from './ArticleActions.astro';
 import ArticleComments from './ArticleComments.astro';
-import { site, siteExtension, engagement, features } from '../runtime.ts';
-import { articleOutline, renderDocument, renderSharedRegion, responsiveImages, renderNavigation, recommendedEntries, renderEntryBody, renderEvidence, renderAuthor, renderBreadcrumbs, resolveContentLinks } from '@weava/core';
+import { features } from '../runtime.ts';
+import { renderNavigation, recommendedEntries, renderBreadcrumbs } from '@weava/core/render';
 import { supportsDiscussion } from '@weava/contracts';
-import { libraryBlocks, libraryCard } from './library-render';
+import { libraryCard, libraryCourse } from './library-render';
 import '../styles/library.css';
-const {release,entry,metadata,preview,missing,results=[],searchPagination}=Astro.props;
-const s=release.settings,c=s.extensions.library??{},ext=await siteExtension;
+const {release,entry,prepared,headerRegion:header,footerRegion:footer,beforeRegion,afterRegion,discussion,metadata,preview,missing,results=[],searchPagination}=Astro.props;
+const s=release.settings,c=s.extensions.library??{};
 const t=textFor(s.language);
 const article=entry?.kind==='content';
 const privateArticle=entry?.visibility==='private';
 const breadcrumbs=entry?renderBreadcrumbs(entry,release):'';
-const details=entry?renderEvidence(entry)+renderAuthor(entry,s.language):'';
-let body=entry?responsiveImages(site,article?renderEntryBody(entry,release,ext.blocks)+details:libraryBlocks(entry.blocks,release,entry,Astro.url,ext.blocks)):'';
-const hasHeading=/<h1\b/i.test(body);
-if(entry&&!article&&hasHeading&&!entry.blocks.some(block=>block.type==='hero')) {
-  const document=load(body,null,false);document('h1').first().text(entry.title);body=document.html();
-}
-const outline=articleOutline(body);
-const pageDocument=entry&&!article&&!entry.blocks.length?resolveContentLinks(renderDocument(entry.document),release):'';
+const {details,body,hasHeading,outline,pageDocument}=prepared;
 const interactive=features.includes('engagement')&&supportsDiscussion(entry)&&!preview&&!privateArticle;
-const cookie=Astro.cookies.get('weava-reader')?.value;
-const discussion=interactive?engagement.summary(entry!.id,/^[a-f0-9]{64}$/.test(cookie??'')?cookie:undefined):null;
-const region=(name: "header"|"footer"|"before"|"after")=>responsiveImages(site,renderSharedRegion(name,release,entry,ext.blocks));
-const header=region('header'),footer=region('footer');
 const related=article?recommendedEntries(entry,release,3):[];
+const course=article?libraryCourse(entry!,release):undefined;
 ---
 <html lang={s.language}>
 <head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><SiteLocale language={s.language}/><SeoHead metadata={metadata}/><link rel="alternate" type="application/rss+xml" href="/rss.xml" title={s.name}/>{c.favicon&&<link rel="icon" href={c.favicon}/>}</head>
 <body class="library-theme" data-theme="library" data-release={release.id} data-track={!preview&&!privateArticle&&!missing?'true':'false'} data-article-id={interactive?entry!.id:undefined} data-canonical={metadata.canonical} data-language={s.language} data-timezone={s.timezone} style={`--green:${s.themeConfig.accent};--paper:${s.themeConfig.background};--max:${s.themeConfig.width}px;--radius:${s.themeConfig.radius}px;--library-gap:${s.themeConfig.spacing}px;font-family:${s.themeConfig.font}`}>
 <a class="skip-link" href="#main">{t("跳到正文")}</a>
 {header?<Fragment set:html={header}/>:<header class="site-header"><div class="header-inner"><a class="brand" href="/" aria-label={s.name+' '+t('首页')}>{s.logo?<img src={s.logo} width="38" height="38" alt=""/>:<span class="brand-mark">✳</span>}<span class="brand-word">{c.brandTitle||s.name}{c.brandSubtitle&&<span class="brand-by">{c.brandSubtitle}</span>}</span></a><nav id="main-nav" aria-label={t("主导航")}><Fragment set:html={renderNavigation(s.navigation,entry?.path,release)}/></nav><div class="header-actions"><button class="search-trigger" data-library-search>{t("⌕ 搜索")} <kbd>/</kbd></button><button class="mobile-menu" aria-controls="main-nav" aria-expanded="false" aria-label={t("打开导航菜单")}>☰</button></div></div></header>}
-<div class="wrap"><Advertisement settings={s} position="siteTop"/><Fragment set:html={region('before')}/></div>
+<div class="wrap"><Advertisement settings={s} position="siteTop"/><Fragment set:html={beforeRegion}/></div>
 <main id="main">
 {breadcrumbs&&<div class="wrap"><Fragment set:html={breadcrumbs}/></div>}
-{entry&&article?<><section class="page-heading wrap"><h1>{entry.title}</h1>{entry.description&&<p>{entry.description}</p>}</section><div class="article-layout wrap"><article class="article-body prose" data-article-body><Advertisement settings={s} position="articleTop"/><Fragment set:html={outline.html}/><Advertisement settings={s} position="articleBottom"/>{interactive&&<ArticleActions language={s.language} position="library" counts={discussion!}/>}</article><aside class="article-toc"><span>{t("本页目录")}</span>{outline.items.map(item=><a href={'#'+item.id}>{item.title}</a>)}</aside></div>{related.length>0&&<section class="section wrap"><div class="section-heading"><h2>{t("继续学习")}</h2></div><div class="card-grid"><Fragment set:html={related.map(item=>libraryCard(item,release)).join('')}/></div></section>}{discussion&&<div class="wrap library-discussion"><ArticleComments items={discussion.items} hasMore={discussion.hasMore} language={s.language} timezone={s.timezone} allowComments={entry.allowComments}/></div>}</>:entry?<>{!hasHeading&&<section class="page-heading wrap"><h1>{entry.title}</h1>{entry.description&&entry.fields.libraryDescription!==false&&<p>{entry.description}</p>}</section>}<Fragment set:html={body}/>{!entry.blocks.length&&<div class="sources-layout wrap"><article class="article-body prose"><Fragment set:html={pageDocument}/><Fragment set:html={details}/></article></div>}</>:missing?<section class="page-heading wrap"><h1>{t("页面未找到")}</h1><a href="/">{t("返回首页")}</a></section>:<section class="section wrap"><h1>{t("搜索")}</h1><form><input type="search" name="q" value={Astro.url.searchParams.get('q')||''} aria-label={t("搜索资料")}/><button class="button dark">{t("搜索")}</button></form><SearchResults results={results} pagination={searchPagination} language={s.language}/></section>}
+{entry&&article?<><section class="page-heading wrap"><h1>{entry.title}</h1></section><div class="article-layout wrap"><article class="article-body prose" data-article-body><Advertisement settings={s} position="articleTop"/><Fragment set:html={outline.html}/>{course&&<nav class="course-navigation" aria-label={t("课程导航")}><a class="course-index" href={course.page.path}>{course.page.title} · {course.position} / {course.total}</a><div>{course.previous&&<a rel="prev" href={course.previous.path}>{t("上一课")}<strong>{course.previous.title}</strong></a>}{course.next&&<a rel="next" href={course.next.path}>{t("下一课")}<strong>{course.next.title}</strong></a>}</div></nav>}<Advertisement settings={s} position="articleBottom"/>{interactive&&<ArticleActions language={s.language} position="library" counts={discussion!}/>}</article>{outline.items.length>0&&<aside class="article-toc" data-library-toc><details open><summary>{t("本页目录")}</summary><nav aria-label={t("本页目录")}>{outline.items.map(item=><a href={'#'+item.id}>{item.title}</a>)}</nav></details></aside>}</div>{related.length>0&&<section class="section wrap"><div class="section-heading"><h2>{t("继续学习")}</h2></div><div class="card-grid"><Fragment set:html={related.map(item=>libraryCard(item,release)).join('')}/></div></section>}{discussion&&<div class="wrap library-discussion"><ArticleComments items={discussion.items} hasMore={discussion.hasMore} language={s.language} timezone={s.timezone} allowComments={entry.allowComments}/></div>}</>:entry?<>{!hasHeading&&<section class="page-heading wrap"><h1>{entry.title}</h1>{entry.description&&entry.fields.libraryDescription!==false&&<p>{entry.description}</p>}</section>}<Fragment set:html={body}/>{!entry.blocks.length&&<div class="sources-layout wrap"><article class="article-body prose"><Fragment set:html={pageDocument}/><Fragment set:html={details}/></article></div>}</>:missing?<section class="page-heading wrap"><h1>{t("页面未找到")}</h1><a href="/">{t("返回首页")}</a></section>:<section class="section wrap"><h1>{t("搜索")}</h1><form class="library-search-form"><input type="search" name="q" value={Astro.url.searchParams.get('q')||''} aria-label={t("搜索资料")}/><button class="button dark">{t("搜索")}</button></form><SearchResults results={results} pagination={searchPagination} language={s.language}/></section>}
 </main>
-<div class="wrap"><Fragment set:html={region('after')}/><Advertisement settings={s} position="siteBottom"/></div><SiteInfoLinks release={release}/>
+<div class="wrap"><Fragment set:html={afterRegion}/><Advertisement settings={s} position="siteBottom"/></div><SiteInfoLinks release={release}/>
 {footer?<Fragment set:html={footer}/>:<footer class="site-footer"><div class="footer-main"><a class="brand" href="/">{c.brandTitle||s.name}</a><div>{(c.footerLinks||[]).map((link: {url:string;label:string})=><a href={link.url}>{link.label}</a>)}<a href="/rss.xml">RSS</a></div></div><div class="footer-bottom"><span>{s.footer}</span></div></footer>}
-<dialog class="search-dialog" id="library-search"><form method="get" action="/search/" class="search-field"><input name="q" type="search" placeholder={t("搜索资料")} aria-label={t("搜索资料")}/><button class="button dark">{t("搜索")}</button><button type="button" data-library-close aria-label={t("关闭搜索")}>×</button></form></dialog>
-{!preview&&<script src="/weava-library.js" defer is:inline/>}{interactive&&<script src="/weava-article.js" defer is:inline/>}{features.includes('analytics')&&!preview&&!privateArticle&&!missing&&<script src="/weava-analytics.js" defer is:inline/>}<script src="/weava-code.js" defer is:inline/>
+<dialog class="search-dialog" id="library-search" aria-label={t("搜索资料")}><form method="get" action="/search/" class="search-field"><input name="q" type="search" placeholder={t("搜索资料")} aria-label={t("搜索资料")}/><button class="button dark">{t("搜索")}</button><button type="button" data-library-close aria-label={t("关闭搜索")}>×</button></form></dialog>
+{!preview&&<script src="/weava-library.js" defer is:inline/>}{interactive&&<script src="/weava-article.js" defer is:inline/>}{features.includes('analytics')&&!preview&&!privateArticle&&!missing&&<script src="/weava-analytics.js" defer is:inline/>}{(!preview || Astro.url.searchParams.get('embedded') !== '1') && <script src="/weava-code.js" defer is:inline/>}
 {!preview && article && <script src="/weava-article-copy.js" defer is:inline />}
 </body></html>

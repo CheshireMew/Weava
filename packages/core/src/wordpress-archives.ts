@@ -1,5 +1,5 @@
 import type { Entry, Release, PublishedEntry } from '@weava/contracts';
-import { publishedResponsePath } from './release-reader.ts';
+import { publishedResponsePath,publishedSource } from './release-reader.ts';
 import { releaseIndex } from './release-index.ts';
 
 const responsePaths=new WeakMap<Release,Map<string,PublishedEntry>>();
@@ -9,7 +9,7 @@ export function wordpressPagePath(base: string, page: number) {
 }
 
 export function wordpressArchivePage(entry: Entry | undefined, url: URL) {
-  if (!entry?.source?.wordpressArchive) return null;
+  if (!entry || !publishedSource(entry)?.wordpressArchive) return null;
   let path: string; try { path = decodeURI(url.pathname); } catch { return null; }
   const match = /^(.*\/)page\/([1-9]\d*)\/$/.exec(path);
   if (match?.[1] === entry.path) return Number(match[2]);

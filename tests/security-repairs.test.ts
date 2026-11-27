@@ -11,6 +11,7 @@ import { archiveHistory, planHistoryArchive, historyArchives } from '../packages
 import { Analytics, csv } from '../packages/core/src/analytics.ts';
 import { AnalyticsIngress, analyticsIngressDefaults } from '../packages/core/src/analytics-ingress.ts';
 import { assertRequestTransport } from '../packages/core/src/request-safety.ts';
+import {legacyStorage} from './fixtures/legacy-storage.ts';
 import { requestIdentity } from '../packages/core/src/request-identity.ts';
 import { saveLayout } from '../packages/core/src/layouts.ts';
 
@@ -54,7 +55,8 @@ it('repairs version-11 working drafts, old revisions and archived-only private m
   const options={before:'2099-01-01',keepRevisions:1,keepReleases:1},plan=planHistoryArchive(value,options);
   const archived=await archiveHistory(value,options,plan.review),manifest=readFileSync(join(archived.path!,'manifest.json'));
   // Reproduce the old index, where the immutable archive also lacked remembered paths.
-  value.store.raw.exec("DELETE FROM private_media_paths;DELETE FROM authored_media_refs;DELETE FROM revision_media_refs;DELETE FROM schema_migrations WHERE version>=12;UPDATE records SET data=json_set(data,'$.privateMedia',json('[]')) WHERE scope='history-archive';");
+  legacyStorage(value.store.raw,11);
+  value.store.raw.exec("DELETE FROM private_media_paths;DELETE FROM authored_media_refs;DELETE FROM revision_media_refs;UPDATE records SET data=json_set(data,'$.privateMedia',json('[]')) WHERE scope='history-archive';");
   value.close();
   const repaired=new Site(path,{mode:'migrate'});closers.push(()=>repaired.store.raw.open&&repaired.close());
   expect(repaired.isPrivateMedia('/media/current.png')).toBe(true);
@@ -99,7 +101,8 @@ it('repairs archived release objects and their historical template media while l
   const active=value.release()!.id,options={before:'2099-01-01',keepRevisions:1,keepReleases:1},plan=planHistoryArchive(value,options);
   const archived=await archiveHistory(value,options,plan.review);expect(archived.releases).toBe(2);
   const immutable=readFileSync(join(archived.path!,'objects.jsonl'));
-  value.store.raw.exec("DELETE FROM private_media_paths;DELETE FROM schema_migrations WHERE version>=12;UPDATE records SET data=json_set(data,'$.privateMedia',json('[]')) WHERE scope='history-archive';");
+  legacyStorage(value.store.raw,11);
+  value.store.raw.exec("DELETE FROM private_media_paths;UPDATE records SET data=json_set(data,'$.privateMedia',json('[]')) WHERE scope='history-archive';");
   value.close();const reopened=new Site(path,{mode:'migrate'});closers.push(()=>reopened.store.raw.open&&reopened.close());
   expect(reopened.release()!.id).toBe(active);
   expect(reopened.isPrivateMedia('/media/archived.txt')).toBe(true);

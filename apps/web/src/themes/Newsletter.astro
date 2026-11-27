@@ -4,20 +4,24 @@ import {textFor} from '@weava/contracts';
 import SeoHead from '../components/SeoHead.astro';
 import SearchResults from '../components/SearchResults.astro';
 import Advertisement from '../components/Advertisement.astro';
-import type { PageMetadata } from '@weava/core';
+import type { PageMetadata } from '@weava/core/seo';
 import type { Release, PublishedEntry } from '@weava/contracts';
-import { site, analytics, engagement, features } from '../runtime.ts';
-import { imageAttributes, renderFields, articleOutline, renderNavigation, selectEntries, paginate, pageLinks, layoutFor, wordpressArchivePage } from '@weava/core';
+import { site, analytics, features } from '../runtime.ts';
+import type { Engagement } from '@weava/core/engagement';
+import { imageAttributes } from '@weava/core/media';
+import { renderFields, articleOutline, renderNavigation, layoutFor } from '@weava/core/render';
+import { selectEntries, paginate, pageLinks } from '@weava/core/content';
+import { wordpressArchivePage } from '@weava/core/publication';
 import ArticleActions from './ArticleActions.astro';
 import ArticleBody from './ArticleBody.astro';
-import { featuredEntries, recommendedEntries, feedLinks } from '@weava/core';
+import { featuredEntries, recommendedEntries, feedLinks } from '@weava/core/render';
 import ArticleComments from './ArticleComments.astro';
 import NotesTimeline from '../components/NotesTimeline.astro';
 import NoteDetail from '../components/NoteDetail.astro';
-import {notesTimeline,notesPath,isNote} from '@weava/core';
+import { notesTimeline, notesPath, isNote } from '@weava/core/content';
 import SiteInfoLinks from '../components/SiteInfoLinks.astro';
 import '../styles/newsletter.css';
-import { newsletterCatalog,newsletterRanking } from '../../../../packages/core/src/newsletter.ts';
+import { newsletterCatalog, newsletterRanking } from '@weava/core/render';
 import { supportsDiscussion } from '@weava/contracts';
 
 interface Props {
@@ -38,8 +42,9 @@ interface Props {
   preview: boolean;
   missing: boolean;
   owner: boolean;
+  discussion: ReturnType<Engagement['summary']> | null;
 }
-const { release, entry, title, description, canonical, schema, metadata, content, headerRegion, footerRegion, beforeRegion, afterRegion, results, searchPagination, preview, missing, owner } = Astro.props;
+const { release, entry, title, description, canonical, schema, metadata, content, headerRegion, footerRegion, beforeRegion, afterRegion, results, searchPagination, preview, missing, owner, discussion: loadedDiscussion } = Astro.props;
 const settings = release.settings;
 const t=textFor(settings.language);
 const sidebarHtml = typeof settings.extensions.newsletter?.sidebarHtml === 'string'
@@ -85,8 +90,7 @@ const isArticle = entry?.kind === 'content'&&!isNoteEntry;
 const outline = isArticle ? articleOutline(content) : { html: content, items: [] };
 const tocOpen = settings.extensions.newsletter?.tocDefaultOpen === true;
 const interactive = features.includes('engagement') && supportsDiscussion(entry) && !privateArticle && !preview;
-const readerCookie=Astro.cookies.get('weava-reader')?.value;
-const discussion = interactive ? engagement.summary(entry!.id,/^[a-f0-9]{64}$/.test(readerCookie??'')?readerCookie:undefined) : { likes: 0, comments: 0, liked: false, items: [], hasMore: false };
+const discussion = loadedDiscussion ?? { likes: 0, comments: 0, liked: false, items: [], hasMore: false };
 ---
 
 <html lang={settings.language} style="background:#fff">

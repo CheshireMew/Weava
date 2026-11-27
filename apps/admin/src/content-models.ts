@@ -143,6 +143,9 @@ export interface ContentLibraryModel {
   tab: string;
   busy: boolean;
   libraryLoading: boolean;
+  libraryError: string;
+  libraryRefreshing: boolean;
+  reloadLibrary: () => Promise<unknown>;
   filter: string;
   setFilter: Change<string>;
   status: string;

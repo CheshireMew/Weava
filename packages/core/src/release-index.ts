@@ -1,4 +1,6 @@
 import type { Entry, PublishedEntry, Release } from '@weava/contracts';
+import {documentGroups} from './document-index.ts';
+import {BoundedCache} from './cache.ts';
 
 const indexes = new WeakMap<Release, ReturnType<typeof createIndex>>();
 export const entryLabels = (entry: Entry) => [...(entry.termIds?.tags ?? entry.tags).map(id => 'tag:' + id), ...(entry.termIds?.categories ?? entry.categories).map(id => 'category:' + id)];
@@ -8,12 +10,28 @@ function createIndex(release: Release) {
   const byPath = new Map(release.entries.map(entry => [entry.path, entry]));
   const publicEntries = release.entries.filter(entry => entry.visibility !== 'private');
   const posts = publicEntries.filter(entry => entry.kind === 'content');
-  const recommendable = posts.filter(entry => entry.indexable).sort(newestFirst);
-  const byLabel = new Map<string, PublishedEntry[]>();
-  for (const entry of recommendable) for (const label of new Set(entryLabels(entry))) {
-    const items = byLabel.get(label) ?? []; items.push(entry); byLabel.set(label, items);
-  }
-  return { byId, byPath, publicEntries, posts: posts.sort(newestFirst), recommendable, byLabel };
+  // Routing and paginated queries need identity maps, not recommendations or
+  // rankings. Prepare each sorted projection only when its caller asks for it.
+  let sortedPosts:PublishedEntry[]|undefined,ranked:PublishedEntry[]|undefined,labels:Map<string,PublishedEntry[]>|undefined;
+  let positions:Map<PublishedEntry,number>|undefined;
+  const labelCounts=new WeakMap<Entry,Map<string,number>>();
+  const labelsFor=(entry:Entry)=>{
+    let counts=labelCounts.get(entry);
+    if(!counts){counts=new Map();for(const label of entryLabels(entry))counts.set(label,(counts.get(label)??0)+1);labelCounts.set(entry,counts);}
+    return counts;
+  };
+  let documents:ReturnType<typeof documentGroups>|undefined;
+  return {byId,byPath,publicEntries,labelsFor,
+    recommendations:new BoundedCache<string,{limit:number;items:PublishedEntry[]}>(128,2*1024*1024),
+    get documentation(){return documents??=documentGroups(release.entries);},
+    get posts(){return sortedPosts??=posts.sort(newestFirst);},
+    get recommendable(){return ranked??=this.posts.filter(entry=>entry.indexable);},
+    get recommendationPositions(){return positions??=new Map(this.recommendable.map((entry,index)=>[entry,index]));},
+    get byLabel(){
+      if(!labels){labels=new Map();for(const entry of this.recommendable)for(const label of labelsFor(entry).keys()){const items=labels.get(label)??[];items.push(entry);labels.set(label,items);}}
+      return labels;
+    },
+  };
 }
 /** Release objects are immutable once composed. Weak keys cannot retain archived versions. */
 export function releaseIndex(release: Release) {

@@ -1,7 +1,7 @@
 import type { APIContext } from 'astro';
 import type { z } from 'zod';
 import type { AdminApi, ApiOperation, ApiOutput } from '@weava/contracts/api';
-import type { requestIdentity } from '@weava/core';
+import type { requestIdentity } from '@weava/core/http';
 
 export type ApiServices = Pick<
   typeof import('../runtime.ts'),

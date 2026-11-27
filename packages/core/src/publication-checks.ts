@@ -23,6 +23,8 @@ import { publishedHasBlocks, publishedObjectKey } from './release-reader.ts';
 import { renderBlocks, renderNavigation, resolveContentLinks } from './render.ts';
 import { validateSeo } from './seo.ts';
 import { siteRoutes } from './site-routes.ts';
+import {publicationContentIssues} from './content-validation.ts';
+import {readonlyView} from './readonly-view.ts';
 const checkedEntries=new WeakMap<object,BoundedCache<string,boolean>>();
 
 export function validatePublicationEntries(
@@ -44,6 +46,8 @@ export function validatePublicationEntries(
     const entryBlocks = publishedHasBlocks(entry) ? entry.blocks : [];
     site.validateBlocks(entryBlocks, true);
     const definition = types.find((type) => type.id === entry.type);
+    const readiness = publicationContentIssues(entry, definition);
+    if (readiness.length) throw new WeavaError(readiness.map(issue=>issue.message).join('；'),400,readiness.map(issue=>({id:entry.id,...issue})));
     if (entry.kind === 'content' && !definition)
       throw new WeavaError('内容类型不存在：' + entry.type);
     if (definition)
@@ -168,5 +172,5 @@ export function validatePublicationRelease(
   } catch (error: any) {
     throw new WeavaError('导航引用无效：' + error.message);
   }
-  for (const validate of site.publicationValidators) validate(release);
+  for (const validate of site.publicationValidators) validate(readonlyView(release) as Release);
 }

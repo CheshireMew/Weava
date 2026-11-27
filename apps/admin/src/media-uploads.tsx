@@ -109,5 +109,5 @@ export function MediaUploadList({ items, select }: { items: MediaUpload[]; selec
 }
 export function MediaUploadFeedback() {
   const items = useMediaUploads().filter(item => item.status !== 'complete');
-  return items.length ? <aside className="media-upload-feedback" aria-label="后台上传"><MediaUploadList items={items} /></aside> : null;
+  return <div className="upload-feedback-region" id="weava-upload-feedback">{items.length ? <aside className="media-upload-feedback" aria-label="后台上传"><MediaUploadList items={items} /></aside> : null}</div>;
 }

@@ -6,6 +6,7 @@ import * as m from './api-models.ts';
 import {siteInfoSchema} from './site-info.ts';
 import * as z from 'zod';
 import {writingSnippetSchema} from './writing.ts';
+import { backupPolicySchema as backupPolicyValue } from './backup.ts';
 import { accountProof, sessionResult, loginBody, loginResult, logoutResult,accountAccessBody,accountAccessResult,completeAccountAccessBody,completeAccountAccessResult } from './session-api.ts';
 const { id,revision,nullableRevision,empty,jsonObject,record,save,page,entrySchema,entryRecord,entrySummaryRecord,typeSchema,settingsSchema,termSchema,layoutSchema,contentViewSchema,creationTemplateSchema,mediaGroupSchema,imagePresetSchema,mediaRecord,jobSchema } = m;
 export interface ApiDefinition { method:'GET'|'POST'; path:string; summary:string; params:z.ZodType; query:z.ZodType; body:z.ZodType; response:z.ZodType; status:number; format:'json'|'csv'|'schema';binary?:boolean;stream?:boolean }
@@ -21,7 +22,6 @@ const rowList=z.array(jsonObject);
 const markdownOptions=z.object({type:z.string().optional(),merge:z.boolean().optional(),settings:z.boolean().optional(),review:z.string().optional(),budgetBytes:z.number().int().min(1024).optional()});
 const collectionHealth=z.object({collecting:z.boolean(),reason:z.string(),bytes:z.number(),maximumBytes:z.number(),freeBytes:z.number(),minimumFreeBytes:z.number(),dailyEvents:z.number(),dailyLimit:z.number(),resetAt:z.number().nullable(),lastAcceptedAt:z.string().nullable(),archives:z.number(),archivedBefore:z.string().nullable()});
 const discovery=z.object({dataset:z.enum(['search','missing']),start:z.string(),end:z.string(),page:z.number(),pageSize:z.number(),pages:z.number(),total:z.number(),items:z.array(z.object({query:z.string(),searches:z.number(),emptyResults:z.number(),clickedSearches:z.number(),clicks:z.number(),lastSeen:z.string()})),missing:z.array(z.object({path:z.string(),referrer:z.string(),requests:z.number(),lastSeen:z.string()}))});
-const backupPolicyValue=z.object({enabled:z.boolean(),path:z.string().min(1),time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)});
 const backupPolicyRecord=z.object({id,revision:nullableRevision,updatedAt:z.string(),value:backupPolicyValue,timezone:z.string()});
 const event=z.object({seq:z.number(),id,type:z.string(),createdAt:z.string(),data:jsonObject});
 const eventConsumer=z.object({id,cursor:z.number(),types:z.array(z.string()),attempts:z.number(),retryAt:z.number(),leaseUntil:z.number(),error:z.string(),failed:z.boolean()});

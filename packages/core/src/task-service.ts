@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { WeavaError } from '@weava/contracts';
-import type { JobRunnerOptions } from './job-runner.ts';
+import type { JobRunnerOptions } from './job-runner-options.ts';
 
 interface Request { id: number; operation: string; payload: any; resolve: (value:any)=>void; reject: (error:Error)=>void }
 interface Worker { child: ChildProcess; ready: boolean; recycling?:boolean; request?: Request; timer?: ReturnType<typeof setTimeout>; stopTimer?:ReturnType<typeof setTimeout>; closed:Promise<void>; timeout?:boolean }

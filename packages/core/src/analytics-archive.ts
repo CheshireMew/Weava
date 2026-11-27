@@ -17,6 +17,10 @@ const selections=[
   ['page_activity','SELECT a.* FROM page_activity a JOIN events e ON e.id=a.view_id WHERE e.ts<? ORDER BY a.view_id'],
 ] as const;
 export function previewAnalyticsArchive(db:Database.Database,before:string,clock=Date.now()){
+  const read=()=>readArchivePreview(db,before,clock);
+  return db.inTransaction?read():db.transaction(read).deferred();
+}
+function readArchivePreview(db:Database.Database,before:string,clock:number){
   if(!validDay(before)||Date.parse(before+'T00:00:00Z')>clock-86400000)throw new WeavaError('归档截止日期使用 UTC，至少保留最近 24 小时明细。');
   const cutoff=before+'T00:00:00.000Z',hash=createHash('sha256');hash.update(cutoff);
   let payloadBytes=0;const counts:Record<string,number>={};
@@ -29,37 +33,62 @@ export function archiveAnalytics(db:Database.Database,root:string,before:string,
   if(previous)return {...previous,path:join(root,'archives','analytics',previous.id+'.sqlite')};
   const folder=join(root,'archives','analytics');mkdirSync(folder,{recursive:true});
   const id=randomUUID(),path=join(folder,id+'.sqlite');
-  return db.transaction(()=>{
-    const plan=previewAnalyticsArchive(db,before);
+  const plan=previewAnalyticsArchive(db,before);
     if(plan.review!==review)throw new WeavaError('待归档明细已变化，请重新预检。',409);
     if(!plan.events)throw new WeavaError('这个日期之前没有可归档明细。');
     if(plan.estimatedBytes>budgetBytes)throw new WeavaError('预计归档体积超过本次预算，请缩小日期范围或明确提高预算。');
     const disk=statfsSync(root);if(disk.bavail*disk.bsize<plan.estimatedBytes+67108864)throw new WeavaError('磁盘空间不足，未开始归档。',507);
     const archive=new Database(path);
+    let sequence=0;
     try{
       archive.prepare('ATTACH DATABASE ? AS source').run(join(root,'analytics.sqlite'));
-      archive.transaction(()=>{for(const [table,sql] of selections)archive.prepare('CREATE TABLE '+table+' AS '+sql.replaceAll(/\b(events|event_context|page_activity)\b/g,'source.$1')).run(plan.cutoff);archive.exec('CREATE TABLE metadata(version INTEGER,before_date TEXT,review TEXT);');archive.prepare('INSERT INTO metadata VALUES(1,?,?)').run(before,review);})();
+      archive.transaction(()=>{
+        // All source reads share one WAL snapshot. Only the new archive is
+        // writable while rows are copied, validated, grouped and hashed.
+        sequence=(archive.prepare("SELECT COALESCE(MAX(seq),0) n FROM source.analytics_changes").get() as {n:number}).n;
+        for(const [table,sql] of selections)archive.prepare('CREATE TABLE '+table+' AS '+sql.replaceAll(/\b(events|event_context|page_activity)\b/g,'source.$1')).run(plan.cutoff);
+        archive.exec('CREATE TABLE metadata(version INTEGER,before_date TEXT,review TEXT);');
+        archive.prepare('INSERT INTO metadata VALUES(1,?,?)').run(before,review);
+      }).deferred();
       archive.exec('DETACH DATABASE source');if(archive.pragma('integrity_check',{simple:true})!=='ok')throw new WeavaError('归档文件完整性校验失败。');
+      if(previewAnalyticsArchive(archive,before).review!==review)throw new WeavaError('待归档明细已变化，请重新预检。',409);
+      archive.exec(`CREATE TABLE archive_days AS SELECT substr(ts,1,10) day,path,SUM(kind='view') views,SUM(kind='click') clicks,COUNT(DISTINCT CASE WHEN kind='view' THEN COALESCE(NULLIF(visitor,''),id) END) visitors,COUNT(DISTINCT CASE WHEN kind='view' THEN json_array(COALESCE(NULLIF(visitor,''),id),COALESCE(NULLIF(session,''),id)) END) sessions FROM events GROUP BY substr(ts,1,10),path;
+        CREATE TABLE archive_visitors(day TEXT,path TEXT,visitor_key TEXT,PRIMARY KEY(day,path,visitor_key));
+        CREATE TABLE archive_sessions(day TEXT,path TEXT,visitor_key TEXT,session_key TEXT,PRIMARY KEY(day,path,visitor_key,session_key));
+        CREATE UNIQUE INDEX archive_event_id ON events(id);`);
+      for(const scope of ["''",'path']){
+        archive.exec(`INSERT OR IGNORE INTO archive_visitors SELECT substr(ts,1,10),${scope},COALESCE(NULLIF(visitor,''),id) FROM events WHERE kind='view' GROUP BY 1,2,3;
+          INSERT OR IGNORE INTO archive_sessions SELECT substr(ts,1,10),${scope},COALESCE(NULLIF(visitor,''),id),COALESCE(NULLIF(session,''),id) FROM events WHERE kind='view' GROUP BY 1,2,3,4;`);
+      }
     }finally{archive.close();}
     const hash=digestFile(path),bytes=statSync(path).size,createdAt=new Date().toISOString();
-    db.prepare('INSERT INTO analytics_archive_days SELECT ?,substr(ts,1,10),path,SUM(kind=\'view\'),SUM(kind=\'click\'),COUNT(DISTINCT CASE WHEN kind=\'view\' THEN COALESCE(NULLIF(visitor,\'\'),id) END),COUNT(DISTINCT CASE WHEN kind=\'view\' THEN json_array(COALESCE(NULLIF(visitor,\'\'),id),COALESCE(NULLIF(session,\'\'),id)) END) FROM events WHERE ts<? GROUP BY substr(ts,1,10),path').run(id,plan.cutoff);
-    for(const scope of ["''",'path']){
-      db.prepare(`INSERT OR IGNORE INTO analytics_archive_visitors SELECT ?,substr(ts,1,10),${scope},COALESCE(NULLIF(visitor,''),id) FROM events WHERE ts<? AND kind='view' GROUP BY 2,3,4`).run(id,plan.cutoff);
-      db.prepare(`INSERT OR IGNORE INTO analytics_archive_sessions SELECT ?,substr(ts,1,10),${scope},COALESCE(NULLIF(visitor,''),id),COALESCE(NULLIF(session,''),id) FROM events WHERE ts<? AND kind='view' GROUP BY 2,3,4,5`).run(id,plan.cutoff);
-    }
+    if(bytes>budgetBytes)throw new WeavaError('归档体积超过本次预算，请缩小日期范围或明确提高预算。');
+    db.prepare('ATTACH DATABASE ? AS prepared_archive').run(path);
+    try{return db.transaction(()=>{
+      const existing=db.prepare('SELECT id FROM analytics_archives WHERE review=? AND restored_at IS NULL').get(review) as {id:string}|undefined;
+      if(existing)throw new WeavaError('相同明细已经归档，请刷新归档列表。',409);
+      // The bounded change feed includes event, context and activity updates.
+      // New visits after the cutoff can continue throughout preparation.
+      const first=(db.prepare('SELECT MIN(seq) n FROM analytics_changes WHERE seq>?').get(sequence) as {n:number|null}).n;
+      if((first!==null&&first>sequence+1)||db.prepare(`SELECT 1 FROM analytics_changes c LEFT JOIN events e ON e.id=c.id LEFT JOIN prepared_archive.events a ON a.id=c.id WHERE c.seq>? AND (e.ts<? OR a.id IS NOT NULL) LIMIT 1`).get(sequence,plan.cutoff))
+        throw new WeavaError('待归档明细已变化，请重新预检。',409);
+      db.prepare('INSERT INTO analytics_archive_days SELECT ?,* FROM prepared_archive.archive_days').run(id);
+      db.prepare('INSERT INTO analytics_archive_visitors SELECT ?,* FROM prepared_archive.archive_visitors').run(id);
+      db.prepare('INSERT INTO analytics_archive_sessions SELECT ?,* FROM prepared_archive.archive_sessions').run(id);
     db.prepare('DELETE FROM event_context WHERE event_id IN (SELECT id FROM events WHERE ts<?)').run(plan.cutoff);
     db.prepare('DELETE FROM page_activity WHERE view_id IN (SELECT id FROM events WHERE ts<?)').run(plan.cutoff);
     db.prepare('DELETE FROM events WHERE ts<?').run(plan.cutoff);
     db.prepare('INSERT INTO analytics_archives VALUES(?,?,?,?,?,?,?,?,?,?,NULL)').run(id,path,createdAt,before,review,hash,bytes,plan.events,plan.views,plan.clicks);
     return {id,path,bytes,events:plan.events,views:plan.views,clicks:plan.clicks};
-  }).immediate();
+    }).immediate();}finally{db.exec('DETACH DATABASE prepared_archive');}
 }
 export function listAnalyticsArchives(db:Database.Database){return db.prepare('SELECT id,path,created_at createdAt,before_date before,bytes,events,views,clicks,restored_at restoredAt FROM analytics_archives ORDER BY created_at DESC').all() as {id:string;path:string;createdAt:string;before:string;bytes:number;events:number;views:number;clicks:number;restoredAt:string|null}[];}
 export function archivedLifetime(db:Database.Database,path:string){
   if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='analytics_archives'").get())return null;
+  if(!db.prepare('SELECT 1 FROM analytics_archives WHERE restored_at IS NULL LIMIT 1').get())return null;
   const totals=db.prepare('SELECT COALESCE(SUM(d.views),0) views,COALESCE(SUM(d.clicks),0) clicks FROM analytics_archive_days d JOIN analytics_archives a ON a.id=d.archive_id WHERE a.restored_at IS NULL'+(path?' AND d.path=?':'')).get(...(path?[path]:[])) as {views:number;clicks:number};
-  const visitors=(db.prepare('SELECT COUNT(*) n FROM (SELECT visitor_key FROM analytics_visitors WHERE path=? UNION SELECT visitor_key FROM analytics_archive_visitors WHERE path=?)').get(path,path) as {n:number}).n;
-  const sessions=(db.prepare('SELECT COUNT(*) n FROM (SELECT visitor_key,session_key FROM analytics_session_paths WHERE path=? UNION SELECT visitor_key,session_key FROM analytics_archive_sessions WHERE path=?)').get(path,path) as {n:number}).n;
+  const visitors=(db.prepare('SELECT COUNT(*) n FROM (SELECT visitor_key FROM analytics_visitors WHERE path=? UNION SELECT v.visitor_key FROM analytics_archive_visitors v JOIN analytics_archives a ON a.id=v.archive_id WHERE a.restored_at IS NULL AND v.path=?)').get(path,path) as {n:number}).n;
+  const sessions=(db.prepare('SELECT COUNT(*) n FROM (SELECT visitor_key,session_key FROM analytics_session_paths WHERE path=? UNION SELECT v.visitor_key,v.session_key FROM analytics_archive_sessions v JOIN analytics_archives a ON a.id=v.archive_id WHERE a.restored_at IS NULL AND v.path=?)').get(path,path) as {n:number}).n;
   return {...totals,visitors,sessions};
 }
 export function archivedAnalyticsDays(db:Database.Database,start:string,end:string,page=1){

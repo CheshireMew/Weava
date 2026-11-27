@@ -13,18 +13,19 @@ import { useEntryDrafts } from './useEntryDrafts.ts';
 import { useEntryConflict } from './useEntryConflict.ts';
 import { useAutosave } from './useAutosave.ts';
 import { useEntrySelection } from './useEntrySelection.ts';
+import { useAdminQuery } from './useAdminQuery.ts';
+import { useScheduleUpdates } from './useScheduleUpdates.ts';
 
 export interface EntryEditorOptions {
   setError: (message: string) => void;
   onSaved: (row: Revision<Entry>) => void;
-  receiveSchedules: (schedules: ContentState['schedules']) => void;
+  receiveSchedules?: (schedules: ContentState['schedules']) => void;
   compact: boolean;
 }
 
 export function useEntryEditor({
   setError,
   onSaved,
-  receiveSchedules,
   compact,
 }: EntryEditorOptions) {
   const editors = useEditSessions();
@@ -84,6 +85,10 @@ export function useEntryEditor({
   const session = managed.session,
     record = managed.record,
     dirty = session.dirty;
+  const schedules = useAdminQuery<ContentState['schedules']>(record?.revision
+    ? `schedules?entryId=${encodeURIComponent(record.id)}` : null);
+  useScheduleUpdates(schedules.data ?? [], schedules.refresh, setError);
+  useEffect(() => { if (schedules.error) setError(schedules.error); }, [schedules.error]);
   const persist = useCallback(async () => {
     await editors.prepare();
     return session.save();
@@ -98,7 +103,6 @@ export function useEntryEditor({
   const setRecord = session.change;
   const navigation = useEntrySelection(session, recovery, conflictState, {
     persist,
-    receiveSchedules,
     setError,
   });
   useEffect(() => {
@@ -142,6 +146,8 @@ export function useEntryEditor({
     draftNotice,
     setDraftNotice,
     scheduleDueAt,
+    schedules: schedules.data ?? [],
+    refreshSchedules: schedules.refresh,
     setScheduleDueAt,
     persist,
     showConflict,

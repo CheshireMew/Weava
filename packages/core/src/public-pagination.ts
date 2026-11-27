@@ -5,6 +5,7 @@ import { queryEntries, selectEntries } from './query.ts';
 import { notesPath, notesTimeline } from './notes.ts';
 import { newsletterCatalog } from './newsletter.ts';
 import { wordpressArchivePage } from './wordpress-archives.ts';
+import {publishedHasBlocks} from './release-reader.ts';
 
 /** The same visible lists define both HTTP bounds and canonical query parameters. */
 export function publicPagination(entry: Entry | undefined, release: Release) {
@@ -26,7 +27,7 @@ export function publicPagination(entry: Entry | undefined, release: Release) {
       visit(block.children ?? []);
     }
   };
-  if (!notes && !newsletter) { visit(entry.blocks); visit(template.blocks); }
+  if (!notes && !newsletter) { if(publishedHasBlocks(entry))visit(entry.blocks); visit(template.blocks); }
   for (const id of Object.values(release.settings.regions ?? {})) visit(release.layouts?.find(item => item.id === id)?.blocks ?? []);
   return lists;
 }

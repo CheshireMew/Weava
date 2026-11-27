@@ -1,9 +1,19 @@
 import type { Block, ContentQuery, PublishedEntry, Release } from '@weava/contracts';
 import { paginate, selectEntries } from './query.ts';
+import {compareContent, queryOrder} from './query-rules.ts';
 import { plain, renderDocument } from './documents.ts';
+import {collectionTextMatches} from './publication-catalog.ts';
+import {BoundedCache} from './cache.ts';
+import {releaseCatalog} from './release-reader.ts';
+const results=new WeakMap<Release,BoundedCache<string,PublishedEntry[]>>();
+const text=new WeakMap<PublishedEntry,string>();
 
 /** Collections always resolve references against the selected public release. */
 export function collectionEntries(release: Release, props: Record<string, any> = {}) {
+  let cache=results.get(release);if(!cache){cache=new BoundedCache(128,8*1024*1024);results.set(release,cache);}
+  const key=JSON.stringify([props.contentType,props.category,props.tag,props.author,props.query,props.sort,props.ids,Object.entries(props.fields??{}).sort(([a],[b])=>a.localeCompare(b))]);
+  const immutable=releaseCatalog(release)?.persisted===true;
+  const cached=immutable?cache.get(key):undefined;if(cached)return [...cached];
   const publicEntries = release.entries.filter(e => e.kind === 'content' && e.visibility !== 'private');
   const query: ContentQuery = { kind: 'content', type: props.contentType || undefined,
     category: props.category || undefined, tag: props.tag || undefined, query: props.query || undefined,
@@ -16,19 +26,26 @@ export function collectionEntries(release: Release, props: Record<string, any> =
   }
   if(query.query) {
     const words=query.query.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
-    items=items.filter(item=>{const text=(item.title+' '+item.description+' '+plain(item.html??renderDocument(item.document))).normalize('NFKC').toLowerCase();return words.every(word=>text.includes(word));});
+    const indexed=collectionTextMatches(release,words);
+    items=items.filter(item=>{
+      if(indexed)return indexed.has(item.id);
+      let value=immutable?text.get(item):undefined;if(value===undefined){value=(item.title+' '+item.description+' '+plain(item.html??renderDocument(item.document))).normalize('NFKC').toLowerCase();if(immutable)text.set(item,value);}
+      return words.every(word=>value.includes(word));
+    });
   }
   if (props.ids) {
     const positions = new Map<string, number>((props.ids as string[]).map((id, i) => [id, i]));
     items = items.filter(e => positions.has(e.id)).sort((a,b) => positions.get(a.id)! - positions.get(b.id)!);
-  } else items.sort(query.sort === 'title' ? (a,b) => a.title.localeCompare(b.title, release.settings.language)
-    : query.sort === 'oldest' ? (a,b) => String(a.publishedAt ?? '').localeCompare(String(b.publishedAt ?? '')) || a.id.localeCompare(b.id)
-    : (a,b) => String(b.publishedAt ?? b.updatedAt ?? '').localeCompare(String(a.publishedAt ?? a.updatedAt ?? '')) || a.id.localeCompare(b.id));
-  return items;
+  } else {
+    const order = queryOrder(query.sort);
+    items.sort((a,b) => compareContent(a,b,order));
+  }
+  if(immutable)cache.set(key,items,key.length*2+items.length*8);
+  return [...items];
 }
 export function collectionPage(release: Release, block: Block, url: URL) {
   const p = block.props, fields = { ...p.fields };
-  for (const [key, value] of url.searchParams) if (key.startsWith('field.') && value) fields[key.slice(6)] = value;
+  for (const [key, value] of url.searchParams) if (key.startsWith('field.') && value && p.fields?.[key.slice(6)] === undefined) fields[key.slice(6)] = value;
   const match = url.pathname.match(/\/page\/(\d+)\/$/);
   const page = Number(url.searchParams.get('page') || match?.[1] || 1);
   const items = collectionEntries(release, { ...p, fields,

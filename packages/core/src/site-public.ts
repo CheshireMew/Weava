@@ -7,4 +7,5 @@ export function getWebsite():WebsiteContext{
  return value;
 }
 export function defineExtension<T>(factory:T):T{return factory;}
+export {remoteMediaResponse,type RemoteMediaOptions} from './remote-media-response.ts';
 

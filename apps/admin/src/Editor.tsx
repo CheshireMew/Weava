@@ -1,3 +1,4 @@
+import {markdownMedia} from '../../../packages/runtime-common/src/writing-format.ts';
 import {useState,useRef} from 'react';
 import {type SelectedMedia} from './Selectors.tsx';
 import {clipboardImages,hasDroppedFiles,UploadStatus,useFileUploads} from './file-drop.tsx';
@@ -92,12 +93,13 @@ export function Editor({
     uploads.upload(files, (row, file) => {
       const source = sourceText.current, offset = Math.min(source.length, position.offset);
       const alt = row.value.alt ?? file.name;
-      const text = '![' + alt.replace(/[\\[\]]/g, '\\$&') + '](' + row.value.url + ')';
+      const text = markdownMedia({kind:'image',url:row.value.url,alt});
       changeSource(source.slice(0, offset) + '\n\n' + text + '\n\n' + source.slice(offset)); position.offset = offset + text.length + 4;
       if (!--remaining) sourceDrops.current = sourceDrops.current.filter(anchor => anchor !== position);
     });
   }
   const [seed, setSeed] = useState<Document>(value);
+  const [visualRevision, setVisualRevision] = useState(0);
   const visitedVisual=useRef(mode==='visual');if(mode==='visual')visitedVisual.current=true;
   const retainVisual=visitedVisual.current&&seed.format==='markdown'&&String(seed.source).length>40000;
   if (value.format === 'html') return <HtmlPageText value={value.source} cleanFormatting label="正文" onChange={source => onChange({ version: 1, format: 'html', source })} />;
@@ -106,7 +108,13 @@ export function Editor({
       onMode={() => {
         const document: Document = sourceText.current === sourceBaseline.current.source ? sourceBaseline.current.document : {version: 1, format: 'markdown', source: sourceText.current};
         if (!supportsVisualEditing(document)) {onError('包含不能无损转换的来源格式，继续使用源码模式可完整保留内容。'); return;}
-        editing.current = false;if(!retainVisual||sourceText.current!==sourceBaseline.current.source)setSeed(document);setMode('visual');
+        editing.current = false;
+        if(!retainVisual||sourceText.current!==sourceBaseline.current.source){
+          setSeed(document);
+          setVisualRevision(revision=>revision+1);
+          loadingProgress(null);
+        }
+        setMode('visual');
       }}
       onDrop={(event,offset) => {
         if (!hasDroppedFiles(event.dataTransfer)) return;
@@ -127,6 +135,7 @@ export function Editor({
       onKeyDownCapture={event => {if ((event.target as Element).closest('.visual-editor') && (['Backspace','Delete','Enter'].includes(event.key) || event.key === ' ' && (event.target as Element).closest('[role="checkbox"]') || (event.ctrlKey || event.metaKey) && ['b','i','u','z','y'].includes(event.key.toLowerCase()))) markEditing();}}
       onClickCapture={event => { if ((event.target as Element).closest('button:not(.editor-mode-toggle):not([aria-haspopup])')) markEditing(); }}>
       <LexicalComposer
+        key={visualRevision}
         initialConfig={{
           namespace: 'Weava',
           html: {import: writingDOMImport},

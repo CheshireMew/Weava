@@ -1,4 +1,5 @@
-import { fieldWidgetSchema, validateBlockProps } from '@weava/contracts';
+import { fieldWidgetSchema, validateBlockProps, type Block, type Entry, type Release } from '@weava/contracts';
+import {readonlyView} from './readonly-view.ts';
 import type { Extension } from './extensions.ts';
 import type { Site } from './site.ts';
 type Capabilities = Pick<
@@ -50,7 +51,7 @@ export function registerCapabilities(
     site.blockRenderers[key] = (block, release, entry) => {
       if (ext.blockDefinitions?.[key])
         validateBlockProps(key, block.props, true, ext.blockDefinitions[key]);
-      return renderer(block, release, entry);
+      return renderer(readonlyView(block) as Block, readonlyView(release) as Release, entry ? readonlyView(entry) as Entry : undefined);
     };
     Object.defineProperty(site.blockRenderers[key], Symbol.for('weava.renderer.identity'), {
       value: ext.id + ':' + key + ':' + String(renderer),

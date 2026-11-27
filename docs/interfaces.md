@@ -71,7 +71,7 @@ Ctrl+C 会尽量完成保存。进程异常退出后，`diagnose report` 可以�
 | maintenance/preview、maintenance/archive | POST `{before,keepReleases,keepRevisions}` 预检；POST `{options,review}` 任务归档，保留活动版本与待执行计划 |
 | maintenance/archives、maintenance/archive?id=…、maintenance/restore | GET 归档列表或校验后的内容；POST `{id}` 任务恢复历史，不切换当前工作稿或公开版本 |
 
-异步操作可以带 Idempotency-Key，同一个标识只领取一次执行权。重试相同任务取得同一个编号，不再启动另一个进程。
+异步操作可以带 `Idempotency-Key`：相同标识和相同输入返回已有任务，输入不同则拒绝。未携带标识的内容命令只合并尚未结束的相同操作；任务结束后再次提交会创建新任务，适用于取消排期后重新安排。需要在连接中断后重放同一次请求的外部工具应保留并重用请求标识。
 
 上传先创建记录，再按 offset 发送分块，最后将 uploadId 提交到 media。分块失败后读取上传状态，从确认位置继续；处理失败可以再次提交同一个 uploadId 重试。浏览器与 CLI 共用该协议。CLI 示例：`pnpm weava --site D:\Data\site media-upload D:\Data\photo.jpg --wait`；中断后使用 `--upload-id` 指定已有上传编号。
 
@@ -112,7 +112,7 @@ JSON import 默认新增或跳过完全相同的对象。空的已初始化站�
 
 离线标准迁移使用 `migrate wxr --input 文件.xml --dry-run`，预检通过后去掉 --dry-run 导入。可选 --download-media、--media-dir 离线目录、--settings、--no-comments，以及 --merge-revisions 当前修订号文件。离线目录按来源 URL 的完整路径存放附件；该命令要求目标实例停止。后台 import/wxr 可在服务运行时通过任务完成，同样不会自动发布。
 
-新增内容管理入口与数据格式见[六个 CMS 项目的借鉴与实施](cms-improvements.md)。`schema --format json|openapi|types` 从当前实例定义生成资料；OpenAPI 现在包含全部 95 个内置后台操作的参数、请求体、成功/错误响应和登录方式。服务端、后台、CLI 与[自动生成的接口参考](api-reference.md)共用 `packages/contracts/src/admin-api.ts`，不再分别维护接口清单。扩展自行增加的接口仍由扩展声明和维护。
+新增内容管理入口与数据格式见[六个 CMS 项目的借鉴与实施](cms-improvements.md)。`schema --format json|openapi|types` 从当前实例定义生成资料；OpenAPI 包含全部内置后台操作的参数、请求体、成功/错误响应和登录方式，当前清单以[自动生成的接口参考](api-reference.md)为准。服务端、后台、CLI 与接口参考共用 `packages/contracts/src/admin-api.ts`，不再分别维护接口数量和清单。扩展自行增加的接口仍由扩展声明和维护。
 
 新评论默认保存为 `pending`，不计入访客评论数或列表；后台审核通过才显示。设置 `commentModeration:false` 并发布设置后，新评论直接显示。内容的 `allowComments:false` 发布后拒绝验证码及新评论，旧评论和点赞仍可使用。
 

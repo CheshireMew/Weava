@@ -6,7 +6,8 @@ import {digest} from '../../runtime-common/src/identity.ts';
 import {dayInZone,shiftDay} from './analytics-dates.ts';
 import {pathWithin} from './paths.ts';
 import type {JobRunner} from './job-runner.ts';
-export const backupPolicySchema=z.object({enabled:z.boolean(),path:z.string().min(1),time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)});
+import { backupPolicySchema } from '../../contracts/src/backup.ts';
+export { backupPolicySchema } from '../../contracts/src/backup.ts';
 export function backupPolicy(site:Pick<Site,'store'|'settings'>){
   const row=site.store.get('backup-policy','site');
   return {id:'site',revision:row?.revision??null,updatedAt:row?.updatedAt??'',value:(row?.value as z.infer<typeof backupPolicySchema>|undefined)??{enabled:false,path:process.env.WEAVA_BACKUP_ROOT??'D:/Tools/weava/backups',time:'03:00'},timezone:site.settings().value.timezone};

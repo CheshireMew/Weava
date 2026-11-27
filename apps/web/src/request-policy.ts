@@ -1,11 +1,8 @@
 import type { APIContext } from 'astro';
-import type { Site } from '../../../packages/core/src/site.ts';
-import { requiredFeature } from '../../../packages/core/src/site-features.ts';
-import { requestIdentity } from '../../../packages/core/src/request-identity.ts';
-import {
-  assertRequestOrigin,
-  assertRequestTransport,
-} from '../../../packages/core/src/request-safety.ts';
+import type { Site } from '@weava/core/site';
+import { requiredFeature } from '@weava/core/site';
+import { requestIdentity } from '@weava/core/http';
+import { assertRequestOrigin, assertRequestTransport } from '@weava/core/http';
 export function requestNetwork(context: APIContext) {
   let peer = '';
   try {

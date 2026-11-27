@@ -1,15 +1,30 @@
 import { expect, it } from 'vitest';
 import { defaultSettings, entrySchema, type Release, type PublishedEntry } from '@weava/contracts';
 import { collectionArchiveEntry, collectionEntries, collectionPage } from '../packages/core/src/collections.ts';
-import { libraryBlocks } from '../apps/web/src/themes/library-render.ts';
+import { libraryBlocks, libraryCourse } from '../apps/web/src/themes/library-render.ts';
 import { convertCryptoLibrary } from '../scripts/adapters/crypto/library.ts';
 import { mediaReferencesIn } from '../packages/core/src/media-references.ts';
 import { Site } from '@weava/core';
 import { seedStarter } from '../packages/core/src/starters.ts';
 import cryptoExtension from '../packages/crypto-extension/src/index.ts';
+import { pageMetadata } from '../packages/core/src/seo.ts';
+import { cryptoBlocks } from '../packages/crypto-extension/src/blocks.ts';
+import { analyzePage } from '../packages/manager/src/seo-check.ts';
+import { load } from 'cheerio';
+import {remoteMediaResponse} from '../packages/core/src/remote-media-response.ts';
+import {prepareLibraryPage} from '../apps/web/src/themes/library-page.ts';
 
 const content=(id:string,options:Record<string,any>={}):PublishedEntry=>({...entrySchema.parse({id,kind:'content',type:'resource',title:id,path:'/resources/'+id+'/',status:'published',publishedAt:'2026-01-01T00:00:00Z',fields:{platform:'Web'},...options}),html:'<p>正文</p>',revisionId:1,modifiedAt:'2026-01-01T00:00:00Z'});
 const release=():Release=>({id:'r',createdAt:'2026-01-01T00:00:00Z',label:'test',settings:{...defaultSettings,theme:'library'},types:[{id:'resource',label:'资料',pathPrefix:'/resources/',template:'article',fields:[{key:'platform',label:'平台',type:'select',options:['Web','Windows'],filterable:true}]}],entries:[content('first'),content('private',{visibility:'private'}),content('second',{publishedAt:'2026-02-01T00:00:00Z'})]});
+it('prepares custom Library output once and uses the actual page body for FAQ and video metadata',()=>{
+ const r=release(),entry={...content('article'),blocks:[{id:'dynamic',type:'sample:body',props:{}}]},url=new URL('https://example.com/resources/article/');r.entries.push(entry);
+ let rendered=0;const blocks={'sample:body':()=>{rendered++;return '<section><h2>真实正文</h2><div data-weava-faq><details><summary>问题</summary><div>回答</div></details></div><video src="https://example.com/video.mp4" poster="https://example.com/poster.jpg"></video></section>';}};
+ const prepared=prepareLibraryPage({media:{version:()=>'',get:()=>null}},r,entry,url,blocks);
+ const metadata=pageMetadata(entry,r,url,{html:prepared.metadataHtml,media:true});
+ expect(prepared.outline.html).toContain('真实正文');expect(prepared.body).toContain('问题');expect(rendered).toBe(1);
+ expect(metadata.schema['@graph'].some((node:any)=>node['@type']==='FAQPage')).toBe(true);
+ expect(metadata.schema['@graph'].some((node:any)=>node['@type']==='VideoObject'&&node.contentUrl==='https://example.com/video.mp4')).toBe(true);
+});
 it('updates collections from the selected release and keeps private content out',()=>{
   const r=release();expect(collectionEntries(r).map(e=>e.id)).toEqual(['second','first']);
   r.entries.push(content('new',{publishedAt:'2026-03-01T00:00:00Z'}));expect(collectionEntries(r)[0].id).toBe('new');
@@ -20,7 +35,15 @@ it('resolves ordered courses by current IDs, titles and paths',()=>{
   const b={id:'course',type:'collection',props:{ids:['first','private','missing','second'],presentation:'list'}};
   const page=entrySchema.parse({id:'p',kind:'page',title:'路线',path:'/route/'});
   const html=libraryBlocks([b],r,page,new URL('https://example.com/route/'),{});
-  expect(html).toContain('href="/changed/">新标题');expect(html).not.toContain('private');expect(html.indexOf('新标题')).toBeLessThan(html.indexOf('second'));
+  expect(load(html)('a[href="/changed/"]').text()).toBe('新标题');expect(html).not.toContain('private');expect(html.indexOf('新标题')).toBeLessThan(html.indexOf('second'));
+});
+it('connects lessons to the same published ordered catalogue and omits misleading sort controls',()=>{
+  const r=release(),block={id:'course',type:'collection',props:{ids:['first','second'],presentation:'catalog'}};
+  const page={...content('course-index'),kind:'page' as const,path:'/course/',title:'课程',blocks:[block]};r.entries.push(page);
+  expect(libraryCourse(r.entries[0],r)?.next.id).toBe('second');expect(libraryCourse(r.entries[2],r)?.previous.id).toBe('first');
+  const $=load(libraryBlocks([block],r,page,new URL('https://example.com/course/?q=missing'),{}));
+  expect($('select[name=sort]').length).toBe(0);expect($('.filter-reset').attr('href')).toBe('/course/');
+  expect($('.results-meta').text()).toBe('0 篇资料');
 });
 it('filters across declared content types and derives new pagination URLs',()=>{
   const r=release(),b={id:'catalog',type:'collection',props:{presentation:'catalog',limit:1,fields:{platform:'Web'}}};
@@ -28,12 +51,29 @@ it('filters across declared content types and derives new pagination URLs',()=>{
   expect(collectionPage(r,b,new URL('https://example.com/resources/page/2/')).items[0].id).toBe('first');
   expect(collectionArchiveEntry(r,new URL('https://example.com/resources/page/2/'))?.path).toBe('/resources/page/2/');
   expect(collectionArchiveEntry(r,new URL('https://example.com/resources/page/3/'))).toBeUndefined();
-  expect(collectionPage(r,b,new URL('https://example.com/resources/?field.platform=Windows')).total).toBe(0);
+  expect(collectionPage(r,b,new URL('https://example.com/resources/?field.platform=Windows')).total).toBe(2);
+});
+it('keeps the step links and topic card footer in the structure expected by the library stylesheet',()=>{
+  const r=release(),page=entrySchema.parse({id:'home',kind:'page',title:'首页',path:'/'});
+  const html=libraryBlocks([{id:'steps',type:'link-list',props:{title:'新手入门',presentation:'steps',items:[{url:'/start/',label:'理解基础概念'}]}},{id:'topics',type:'link-list',props:{title:'学习主题',presentation:'topics',items:[{url:'/resources/',label:'基础资料',icon:'book'}]}}],r,page,new URL('https://example.com/'),{}),$=load(html);
+  expect($('.start-strip>.start-intro>h2').text()).toBe('新手入门');expect($('.start-strip>a').length).toBe(1);expect($('.start-strip .section-heading').length).toBe(0);
+  expect($('.topic-card>h3').text()).toBe('基础资料');expect($('.topic-card>.topic-icon svg').length).toBe(1);expect($('.topic-card>div h3').length).toBe(0);
+});
+it('keeps an already bounded editorial section out of the generic prose wrapper',()=>{
+  const r=release(),page=entrySchema.parse({id:'home',kind:'page',title:'首页',path:'/'});
+  const $=load(libraryBlocks([{id:'faq',type:'richtext',props:{text:'<section class="reading-start wrap"><h2>常见问题</h2><p>开始学习</p></section>'}}],r,page,new URL('https://example.com/'),{}));
+  expect($('.reading-start').length).toBe(1);expect($('.reading-start').parents('.prose.block').length).toBe(0);
+});
+it('keeps existing paginated titles and adds the page label only when it is missing',()=>{
+  const r=release(),blocks=[{id:'catalog',type:'collection',props:{presentation:'catalog',limit:1}}];
+  const page=entrySchema.parse({id:'p',kind:'page',title:'资料 · 第 2 页',path:'/resources/page/2/',blocks});
+  expect(pageMetadata(page,r,new URL('https://example.com/resources/page/2/')).title).toBe('资料 · 第 2 页 · '+r.settings.name);
+  expect(pageMetadata({...page,title:'资料'},r,new URL('https://example.com/resources/page/2/')).title).toBe('资料 · '+r.settings.name+' · 第 2 页');
 });
 it('renders a clean catalogue without any Crypto extension or old homepage shell',()=>{
   const r=release(),page=entrySchema.parse({id:'p',kind:'page',title:'资料',path:'/resources/'});
   const html=libraryBlocks([{id:'list',type:'collection',props:{presentation:'catalog'}}],r,page,new URL('https://example.com/resources/'),{});
-  expect(html).toContain('2 篇资料');expect(html).toContain('name="field.platform"');expect(html).not.toContain('blacknico');
+  expect(html).toContain('2 篇资料');expect(html).not.toContain('name="field.platform"');expect(html).not.toContain('blacknico');
 });
 it('converts old categories to live queries and preserves article documents and URLs',()=>{
   const r=release(),article=r.entries[0];
@@ -52,10 +92,19 @@ it('preserves referral disclosures, code labels and section spacing while using 
   const page=entrySchema.parse({id:'referrals',kind:'page',title:'平台',path:'/platforms/',compatibility:{main:'<section class="section wrap"><h2>平台入口</h2><div class="referral-grid"><section data-provider="binance"><h3>币安</h3><a class="button">注册币安</a><div class="invite-row"><span>邀请码</span><button data-copy="new-code">new-code</button></div><div class="invite-row"><span>合约邀请码</span><button data-copy="new-futures">new-futures</button></div><small class="referral-note">原有邀请说明</small></section></div></section>'}});
   const converted=convertCryptoLibrary([page],r.settings,r.types).entries[0];
   expect(converted.blocks[0].props.text).toContain('<section class="section wrap">');
-  const provider=await cryptoExtension({site:{root:process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tasks/library-20261108/unit'}});
+  const provider=await cryptoExtension({site:{root:process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tasks/library-20261108/unit'},remoteMediaResponse});
   const block=converted.blocks.find(b=>b.type==='crypto-blacknico:referrals')!;
   const html=provider.blocks['crypto-blacknico:referrals'](block,r);
   expect(html).toContain('原有邀请说明');expect(html).toContain('复制合约邀请码 new-futures');expect(html).toContain('data-crypto-copy="new-code"');
+});
+it('keeps source refreshes out of upgrade comparisons while preserving announcement section titles',()=>{
+  const state={feeds:{feeds:[{id:'news',name:'官方动态',platform:'binance',url:'https://example.com/news',updatedAt:'2026-11-18T01:00:00Z',items:[{title:'旧公告',url:'https://example.com/one',date:'2026-11-17'}]}]}};
+  const provider=cryptoBlocks(state as any),r=release();
+  const render=()=>provider.blocks['crypto-blacknico:announcements']({} as any,r);
+  const fingerprint=()=>analyzePage(render(),200,new Headers({'content-type':'text/html'}),'https://example.test','/announcements/').page.content;
+  const before=fingerprint();state.feeds.feeds[0].updatedAt='2026-11-18T02:00:00Z';state.feeds.feeds[0].items[0].title='新公告';
+  expect(fingerprint()).toBe(before);
+  state.feeds.feeds[0].name='改过的栏目标题';expect(fingerprint()).not.toBe(before);
 });
 it('creates and publishes a reusable library resource site through the normal starter',()=>{
   const site=new Site((process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tasks/library-20261108/unit')+'/starter-'+Date.now());

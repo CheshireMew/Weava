@@ -4,7 +4,6 @@ import { workspaceData } from './content-models.ts';
 import { useAdminNavigation } from './useAdminNavigation.ts';
 import { useAdminShell, useSiteIcon } from './useAdminShell.ts';
 import { useAdminState } from './useAdminState.ts';
-import { useScheduleUpdates } from './useScheduleUpdates.ts';
 
 import { Check, Menu } from 'lucide-react';
 
@@ -120,12 +119,6 @@ export function App({ authentication, error, setError }: AppProps) {
       return row;
     }catch(error){end();throw error;}
   }
-  useScheduleUpdates(
-    state?.schedules ?? [],
-    () => workspace.navigation.current(),
-    receiveSchedules,
-    setError,
-  );
   const navigate = useAdminNavigation({
     tab,
     setTab,

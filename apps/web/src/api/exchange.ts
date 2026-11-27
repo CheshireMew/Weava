@@ -1,13 +1,13 @@
 import { WeavaError as DomainError } from '@weava/contracts';
-import { digest } from '@weava/core';
-import { importRevisions } from '../../../../packages/core/src/exchange.ts';
+import { digest } from '@weava/core/runtime';
+import { importRevisions } from '@weava/core/importing';
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { queueJsonImport } from '../../../../packages/core/src/json-import.ts';
-import { stageImportSource, queueImportSource } from '../../../../packages/core/src/import-sources.ts';
-import { exportResponse } from '../../../../packages/core/src/export-response.ts';
+import { queueJsonImport } from '@weava/core/importing';
+import { stageImportSource, queueImportSource } from '@weava/core/importing';
+import { exportResponse } from '@weava/core/http';
 import type { AdminHandlers, ApiServices } from './types.ts';
 export function exchangeHandlers(services: Pick<ApiServices, 'site' | 'jobs'>) {
   const { site, jobs } = services;

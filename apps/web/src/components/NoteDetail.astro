@@ -1,7 +1,9 @@
 ---
 import {textFor} from '@weava/contracts';
 import type {PublishedEntry,Release} from '@weava/contracts';
-import {renderNoteDocument,resolveContentLinks,imageAttributes,responsiveImages} from '@weava/core';
+import { renderNoteDocument } from '@weava/core/content';
+import { resolveContentLinks } from '@weava/core/render';
+import { imageAttributes, responsiveImages } from '@weava/core/media';
 import {site} from '../runtime.ts';
 interface Props{entry:PublishedEntry;release:Release;editUrl?:string;}
 const {entry,release,editUrl}=Astro.props,settings=release.settings;

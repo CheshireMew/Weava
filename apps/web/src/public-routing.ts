@@ -1,10 +1,10 @@
 import type { APIContext } from 'astro';
-import type { Site } from '../../../packages/core/src/site.ts';
-import type { ExtensionManager } from '../../../packages/core/src/extension-manager.ts';
-import type { SiteRenderer } from '../../../packages/core/src/site-render.ts';
-import type { WebsiteContext } from '../../../packages/core/src/site-sdk.ts';
+import type { Site } from '@weava/core/site';
+import type { ExtensionManager } from '@weava/core/extensions';
+import type { SiteRenderer } from '@weava/core/site';
+import type { WebsiteContext } from '@weava/core/site';
 import type { Entry, Release } from '@weava/contracts';
-import { publicUrlRedirect } from '../../../packages/core/src/public-url.ts';
+import { publicUrlRedirect } from '@weava/core/http';
 import { requestNetwork } from './request-policy.ts';
 export async function publicRoute(
   context: APIContext,

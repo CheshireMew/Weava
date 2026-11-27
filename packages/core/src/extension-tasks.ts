@@ -4,6 +4,7 @@ import type { Extension } from './extensions.ts';
 export class ExtensionTasks {
   private timers = new Set<ReturnType<typeof setInterval>>();
   private tasks = new Set<Promise<unknown>>();
+  private starters = new Set<() => void>();
   private paused = true;
   private disposed = false;
   constructor(
@@ -18,12 +19,13 @@ export class ExtensionTasks {
   }
   resume() {
     this.paused = false;
+    for (const start of this.starters) start();
   }
   start(extension: Extension) {
     this.disposed = false;
     for (const task of extension.schedules ?? []) {
       let running = false;
-      const timer = setInterval(() => {
+      const run = () => {
         if (running || this.paused || this.disposed || !this.canRun()) return;
         running = true;
         const work = Promise.resolve()
@@ -34,7 +36,16 @@ export class ExtensionTasks {
             this.tasks.delete(work);
           });
         this.tasks.add(work);
-      }, task.intervalMs);
+      };
+      let initial = task.runOnStart === true;
+      const start = () => {
+        if (!initial || this.paused || this.disposed || !this.canRun()) return;
+        initial = false;
+        run();
+      };
+      this.starters.add(start);
+      start();
+      const timer = setInterval(run, task.intervalMs);
       timer.unref();
       this.timers.add(timer);
     }
@@ -43,6 +54,7 @@ export class ExtensionTasks {
     this.disposed = true;
     for (const timer of this.timers) clearInterval(timer);
     this.timers.clear();
+    this.starters.clear();
   }
   async stop() {
     this.dispose();

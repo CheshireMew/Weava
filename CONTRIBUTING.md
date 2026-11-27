@@ -47,7 +47,9 @@ pnpm test tests/publication.test.ts
 node --import tsx scripts/foundation-check.ts --production --authoring --extensions --organization --maintenance --five-sites --upgrade
 ```
 
-专项入口还包括 `scripts/api-check.ts`、`scripts/storage-growth-check.ts` 和 `scripts/schedule-interruption-check.ts`。它们分别检查 API 使用链、存储复用与定时任务中断；运行前读取脚本的参数和前置条件。历史实施与验证证据见[完善计划](docs/completion-plan.md)。
+API 专项使用 `node --import tsx scripts/api-check.ts`，备份恢复专项使用 `node --import tsx scripts/backup-check.ts`。两者通过正式 HTTP 检查器编译测试服务，在 `WEAVA_TEST_OUTPUT` 指定的目录下新建独立站点和临时端口，验证后保留站点与报告；不要求启动、也不读取已有站点。`--help` 可无副作用查看范围。API 检查等待任务终态，并验证成功和受控失败后恢复设置及公开版本。细节见[运行文档](docs/operations.md)。
+
+`storage-growth-check.ts`、`schedule-interruption-check.ts` 以及其它旧的一次性检查脚本属于历史实施材料，不作为当前推荐验收入口；它们可能绑定特定站点、路径或旧构建，不能直接对现有站点运行。历史实施与验证证据见[完善计划](docs/completion-plan.md)。
 
 ## 提交变更
 

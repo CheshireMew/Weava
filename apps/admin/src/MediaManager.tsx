@@ -13,7 +13,7 @@ export default function MediaManager({
   onError: (message: string) => void;
   onOpen: (id: string) => void;
 }) {
-  const library = useMediaLibrary(onError),
+  const library = useMediaLibrary(),
     editor = useMediaEditor(library.refresh, onError);
   const [busy, setBusy] = useState(false),
     [dragging, setDragging] = useState(false);

@@ -10,6 +10,10 @@ import { useEntryEditor } from '../apps/admin/src/useEntryEditor.ts';
 import { DraftRepository, type DraftDatabase, type DraftRow } from '../apps/admin/src/draft-repository.ts';
 import { localDrafts } from '../apps/admin/src/local-drafts.ts';
 import {contentCommands} from '../apps/admin/src/content-commands.ts';
+import {adminQueries} from '../apps/admin/src/query-cache.ts';
+import {HtmlPageText} from '../apps/admin/src/ImportedContentEditor.tsx';
+import {SelectorsProvider} from '../apps/admin/src/Selectors.tsx';
+import {isEditorComposing} from '../apps/admin/src/editor-composition.ts';
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(),waitJob:vi.fn(), repository: null as DraftRepository | null }));
 vi.mock('../apps/admin/src/api.ts', () => ({ api: mocks.api,waitJob:mocks.waitJob }));
@@ -20,14 +24,15 @@ vi.mock('../apps/admin/src/draft-repository.ts', async importOriginal => ({
 
 let root: Root, host: HTMLDivElement, model: ReturnType<typeof useEntryEditor>;
 let server: Revision<Entry>, rows: Map<string, DraftRow>;
+let htmlEditor=false;
 const setError = vi.fn();
 function Harness() {
   model = useEntryEditor({ setError, onSaved:vi.fn(), receiveSchedules:vi.fn(), compact: false });
-  return <EntryRecovery model={entryRecoveryModel(model,setError)} />;
+  return <><EntryRecovery model={entryRecoveryModel(model,setError)} />{htmlEditor&&model.record&&<HtmlPageText value={String(model.record.value.document.source)} onChange={source=>model.update({document:{version:1,format:'html',source}})}/>}</>;
 }
 async function mount() {
   root = createRoot(host);
-  await act(async () => root.render(<EditSessionsProvider><Harness /></EditSessionsProvider>));
+  await act(async () => root.render(<EditSessionsProvider><SelectorsProvider><Harness /></SelectorsProvider></EditSessionsProvider>));
   await act(async () => model.select(server.id));
 }
 async function advance(milliseconds: number) {
@@ -69,6 +74,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-11-03T00:00:00Z'));
   localStorage.clear();
+  htmlEditor=false;adminQueries.invalidate(true);
   host = document.createElement('div'); document.body.append(host);
   server = { id: 'article', revision: 1, updatedAt: '', value: entrySchema.parse({ id: 'article', kind: 'page', path: '/article/', title: '原文' }) };
   rows = new Map();
@@ -251,4 +257,66 @@ it('reconciles a completed withdrawal with edits typed while the task was runnin
  await act(async()=>model.update({title:'Typed while withdrawing'}));server={...server,revision:2};
  await act(async()=>{finish!({status:'complete'});await withdrawing!;});
  expect(model.record?.value.title).toBe('Typed while withdrawing');expect(model.dirty).toBe(true);expect(model.conflict.local.title).toBe('Typed while withdrawing');
+});
+
+it('retains edits typed while the selected server recovery version is being fetched',async()=>{
+  await mount();let resolve!:(row:Revision<Entry>)=>void;
+  const discard=vi.spyOn(mocks.repository!,'discard');
+  mocks.api.mockImplementation(()=>new Promise(done=>resolve=done));
+  let recovering!:Promise<void>;await act(async()=>{recovering=entryRecoveryModel(model,setError).useServer();});
+  await act(async()=>model.update({title:'New text while loading'}));
+  await act(async()=>{resolve(server);await recovering;});
+  expect(model.record?.value.title).toBe('New text while loading');expect(model.dirty).toBe(true);
+  expect(discard).not.toHaveBeenCalled();expect(setError).toHaveBeenCalledWith(expect.stringContaining('已保留'));
+});
+
+it('keeps edits and their local draft when retiring the old recovery copy is delayed',async()=>{
+  await mount();const copy={id:server.id,record:structuredClone(server),capturedAt:1,updatedAt:1,sessionId:'old-session'};
+  await act(async()=>{model.setRecoveryCopies([copy]);model.setRestoreLocal(copy.record);});
+  let finish!:()=>void;const discard=vi.spyOn(mocks.repository!,'discard').mockImplementation(()=>new Promise(resolve=>finish=()=>resolve([])));
+  let recovering!:Promise<void>;await act(async()=>{recovering=entryRecoveryModel(model,setError).useServer();});
+  expect(discard).toHaveBeenCalledWith(copy);
+  await act(async()=>model.update({title:'New text during cleanup'}));await advance(250);
+  await act(async()=>{finish();await recovering;});
+  expect(model.record?.value.title).toBe('New text during cleanup');expect(model.dirty).toBe(true);
+  expect(rows.get(server.id)?.copies.some(item=>item.record.value.title==='New text during cleanup')).toBe(true);
+  discard.mockRestore();
+});
+
+it('loads the first schedule immediately, follows its terminal state, and refreshes retries and cancellations',async()=>{
+  await mount();let schedules:any[]=[];
+  mocks.api.mockImplementation(async(path:string)=>{
+    if(path.startsWith('schedules?'))return structuredClone(schedules);
+    if(path==='schedule')return {id:'schedule-job'};
+    if(path==='schedule/retry'){schedules[0].value.status='scheduled';return schedules[0];}
+    if(path==='schedule/cancel'){schedules[0].value.status='cancelled';return schedules[0];}
+    return server;
+  });
+  mocks.waitJob.mockImplementation(async()=>{schedules=[{id:'schedule',revision:1,value:{entryId:server.id,status:'scheduled',dueAt:new Date(Date.now()+1000).toISOString()}}];return {status:'complete'};});
+  const commands=()=>contentCommands({editor:model,library:{} as any,refresh:async()=>{},notify:()=>{}});
+  await act(async()=>model.setScheduleDueAt('2026-11-03T09:00'));
+  await act(async()=>commands().schedule());expect(model.schedules[0].value.status).toBe('scheduled');
+  schedules[0].value.status='failed';await advance(1200);expect(model.schedules[0].value.status).toBe('failed');
+  await act(async()=>commands().changeSchedule('retry','schedule',1));expect(model.schedules[0].value.status).toBe('scheduled');
+  await act(async()=>commands().changeSchedule('cancel','schedule',1));expect(model.schedules[0].value.status).toBe('cancelled');
+  const calls=mocks.api.mock.calls.length;await advance(6000);expect(mocks.api.mock.calls.length).toBe(calls);
+});
+
+it('encodes the full entry ID in ordinary preview URLs',async()=>{
+  server={...server,id:'article%2Fpart?x#片段',value:{...server.value,id:'article%2Fpart?x#片段'}};
+  await mount();await act(async()=>contentCommands({editor:model,library:{} as any,refresh:async()=>{},notify:()=>{}}).openPreview());
+  expect(model.preview).toBe('/__preview/'+encodeURIComponent(server.id)+'?revision='+server.revision);
+});
+
+it('preserves iframe composition locally and saves only the completed HTML input',async()=>{
+  htmlEditor=true;await mount();await advance(0);const frame=host.querySelector('iframe')!,doc=frame.contentDocument!;
+  doc.body.innerHTML='<main id="page-text" contenteditable="true"></main>';
+  await act(async()=>frame.dispatchEvent(new Event('load')));
+  const editor=doc.getElementById('page-text')!;
+  await act(async()=>{editor.dispatchEvent(new Event('compositionstart',{bubbles:true}));editor.innerHTML='zhong';editor.dispatchEvent(new Event('input',{bubbles:true}));});
+  expect(isEditorComposing()).toBe(true);
+  await advance(1500);expect(mocks.api.mock.calls.filter(([path])=>path==='entry')).toHaveLength(0);
+  expect(rows.get(server.id)?.copies[0].record.value.document.source).toBe('zhong');
+  await act(async()=>{editor.innerHTML='中文';editor.dispatchEvent(new Event('input',{bubbles:true}));editor.dispatchEvent(new Event('compositionend',{bubbles:true}));});
+  await advance(1200);expect(server.value.document.source).toBe('中文');expect(model.dirty).toBe(false);
 });

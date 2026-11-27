@@ -1,5 +1,6 @@
-import { isUploadFormat, mediaKind, mediaUploadMaxBytes } from '@weava/contracts';
+import { isUploadFormat, mediaKind } from '@weava/contracts';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { usePendingEditWork } from './EditSessions.tsx';
 import { uploadFile } from './upload-file.ts';
 import { connectionFailure, retryConnection } from './connection-recovery.ts';
@@ -96,8 +97,7 @@ export function useFileUploads(imagesOnly = true) {
               throw new Error(
                 imagesOnly ? '请选择 PNG、JPG、WebP、GIF 或 AVIF 图片。' : '不支持这个文件格式。',
               );
-            if (!item.file.size || item.file.size > mediaUploadMaxBytes)
-              throw new Error('文件大小需要在 32 MB 以内。');
+            if (!item.file.size) throw new Error('附件为空，请选择有内容的文件。');
             if (mounted.current)
               setProgress(`${index + 1}/${items.length} ${item.file.name}：正在上传…`);
             if (item.prepare) {
@@ -171,8 +171,9 @@ export function UploadStatus({
   uploads: ReturnType<typeof useFileUploads>;
   omitLabel?: string;
 }) {
-  return (
-    <>
+  if (!uploads.progress && !uploads.failed.length) return null;
+  return createPortal(
+    <aside className="file-upload-feedback" aria-label="正文文件上传">
       {uploads.progress && (
         <p className="file-upload-status" role="status">
           {uploads.progress}
@@ -189,6 +190,6 @@ export function UploadStatus({
           </button>
         </div>
       )}
-    </>
+    </aside>, document.getElementById('weava-upload-feedback') ?? document.body,
   );
 }
