@@ -139,7 +139,7 @@ it('uses migrated collection projections for course navigation, sidebars and lin
   const data=JSON.stringify(catalog),key=createHash('sha256').update('{"kind":"catalog","value":'+data+'}').digest('hex');
   db.prepare('INSERT OR IGNORE INTO publication_objects VALUES(?,?,?)').run(key,'catalog',data);manifest.catalogKey=key;
   db.prepare('UPDATE releases SET data=? WHERE id=?').run(JSON.stringify(manifest),release.id);
-  db.exec("UPDATE publication_entry_projections SET display=json_remove(display,'$.collections');DELETE FROM schema_migrations WHERE version=20");
+  db.exec("UPDATE publication_entry_projections SET display=json_remove(display,'$.collections');DELETE FROM schema_migrations WHERE version>=20");
   const before=db.prepare('SELECT key,data FROM publication_objects ORDER BY key').all();site.close();
   site=new Site(root,{mode:'migrate'});sites.push(site);
   expect(site.store.raw.prepare('SELECT key,data FROM publication_objects ORDER BY key').all()).toEqual(before);
