@@ -13,6 +13,7 @@ import { createAdminClient } from '@weava/contracts/api-client';
 import { OwnerSecurity } from '../packages/core/src/owner-security.ts';
 import QRCode from 'qrcode';
 import { Engagement } from '../packages/core/src/engagement.ts';
+import { scryptSync } from 'node:crypto';
 
 const base='D:/Tools/cache/weava/tests/account-security-'+Date.now();
 const password='violet river lantern 2026!';
@@ -42,6 +43,41 @@ it('retains valid pre-policy passwords until the owner explicitly changes them',
   const site=fixture();site.setOwner(password);
   const {scryptSync}=await import('node:crypto');site.store.setState('owner','legacy-salt:'+scryptSync('old-short','legacy-salt',64).toString('hex'));
   expect(site.authenticate(await site.login('old-short'))).toBe(true);
+});
+it('stores the password work factor and derives the saved key with the stronger parameters',async()=>{
+  const site=fixture();site.setOwner(password);
+  const stored=site.store.state('owner')!,[algorithm,n,r,p,salt,key]=stored.split('$');
+  expect([algorithm,Number(n),Number(r),Number(p)]).toEqual(['scrypt',32768,8,3]);
+  expect(salt).toMatch(/^[a-f0-9]{32}$/);
+  expect(scryptSync(password,salt,64,{N:Number(n),r:Number(r),p:Number(p),maxmem:64*1024*1024}).toString('hex')).toBe(key);
+  expect(stored).not.toContain(password);
+  site.setOwner(password);expect(site.store.state('owner')).not.toBe(stored);
+  expect(site.authenticate(await site.login(password))).toBe(true);
+});
+it('upgrades a legacy hash only after successful login and keeps existing sessions and password whitespace',async()=>{
+  const site=fixture(),value='  violet meadow lantern phrase!  ';
+  site.setOwner(value);const session=await site.login(value);
+  const legacy='legacy-salt:'+scryptSync(value,'legacy-salt',64).toString('hex');site.store.setState('owner',legacy);
+  await expect(site.login(value.trim(),'wrong')).rejects.toMatchObject({status:401});expect(site.store.state('owner')).toBe(legacy);
+  const current=await site.login(value,'correct');expect(site.store.state('owner')).toMatch(/^scrypt\$32768\$8\$3\$/);
+  expect(site.authenticate(session)).toBe(true);expect(site.authenticate(current)).toBe(true);
+  site.close();sites.pop();const reopened=new Site(site.root);sites.push(reopened);
+  expect(reopened.authenticate(await reopened.login(value,'after-restart'))).toBe(true);
+});
+it('does not upgrade a legacy password before the second factor has been proved',async()=>{
+  const site=fixture();site.setOwner(password);
+  const setup=await site.auth.beginTwoFactor(password,'begin');
+  const codes=await site.auth.confirmTwoFactor(password,'confirm',totpCode(setup.secret));
+  const legacy='legacy-salt:'+scryptSync(password,'legacy-salt',64).toString('hex');site.store.setState('owner',legacy);
+  await expect(site.login(password,'missing-factor')).rejects.toMatchObject({status:401});expect(site.store.state('owner')).toBe(legacy);
+  expect(site.authenticate(await site.login(password,'factor',{code:codes.recoveryCodes[0]}))).toBe(true);
+  expect(site.store.state('owner')).toMatch(/^scrypt\$32768\$8\$3\$/);expect(site.auth.account('').twoFactorEnabled).toBe(true);
+});
+it('rejects corrupt or unrecognized hash parameters without treating them as another algorithm',async()=>{
+  const site=fixture();site.setOwner(password);
+  for(const stored of ['broken','scrypt$1073741824$8$3$'+'a'.repeat(32)+'$'+'b'.repeat(128),'salt:short']){
+    site.store.setState('owner',stored);await expect(site.login(password,'corrupt-'+stored.length)).rejects.toMatchObject({status:401});
+  }
 });
 it('renews recovery codes atomically, invalidates old codes and all sessions, and never logs secrets',async()=>{
   const clock=vi.spyOn(Date,'now').mockReturnValue(1800000000000),site=fixture();site.setOwner(password);

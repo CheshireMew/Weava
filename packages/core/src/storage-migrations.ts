@@ -225,4 +225,9 @@ export function migrateStorage(db: Database.Database, root: string, previousVers
     migrateCollectionProjections(db);
     db.exec("INSERT INTO schema_migrations VALUES(20,strftime('%Y-%m-%dT%H:%M:%fZ','now'))");
   }).immediate();
+  if(version.v<21)db.transaction(()=>{
+    // Passwords may now use a parameterized scrypt record. Older runtimes must
+    // not reopen this database and misinterpret it as the legacy salt:key form.
+    db.exec("INSERT INTO schema_migrations VALUES(21,strftime('%Y-%m-%dT%H:%M:%fZ','now'))");
+  }).immediate();
 }

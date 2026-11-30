@@ -1,11 +1,18 @@
 import type Database from 'better-sqlite3';
 import {SCHEMA_VERSION} from '../../packages/core/src/schema-version.ts';
+import {randomBytes,scryptSync} from 'node:crypto';
 
 /** Restore historical structures, not merely their migration ledger.
  * New migrations must extend this fixture before it can claim to represent an old database. */
-export function legacyStorage(db:Database.Database,version:3|5|11|13|16|17|18){
-  if(SCHEMA_VERSION!==20)throw new Error('Update the historical storage fixture for the new migration.');
+export function legacyStorage(db:Database.Database,version:3|5|11|13|16|17|18,ownerPassword?:string){
+  if(SCHEMA_VERSION!==21)throw new Error('Update the historical storage fixture for the new migration.');
   db.transaction(()=>{
+    const owner=db.prepare("SELECT value FROM state WHERE key='owner'").get() as {value:string}|undefined;
+    if(owner?.value.startsWith('scrypt$')){
+      if(ownerPassword===undefined)throw new Error('Supply the fixture password to restore its historical hash.');
+      const salt=randomBytes(16).toString('hex');
+      db.prepare("UPDATE state SET value=? WHERE key='owner'").run(salt+':'+scryptSync(ownerPassword,salt,64).toString('hex'));
+    }
     db.exec("UPDATE publication_entry_projections SET display=json_remove(display,'$.collections')");
     db.exec('DROP TABLE publication_catalog_entries; DROP TABLE publication_catalog_items; DROP TABLE publication_catalogs;');
     if(version===18){

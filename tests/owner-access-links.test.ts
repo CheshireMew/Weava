@@ -56,6 +56,33 @@ it('invalidates a pending link when credentials change through another recovery 
   const site=fixture();site.setOwner(password);const links=new OwnerAccessLinks(site.store.raw),grant=links.issue('reset');
   site.setOwner(nextPassword);expect(()=>links.inspect(grant.token)).toThrow();
 });
+it('does not accept a link issued for another site',async()=>{
+  const first=fixture(),second=fixture();first.setOwner(password);second.setOwner(nextPassword);
+  const link=new OwnerAccessLinks(first.store.raw).issue('reset');
+  await expect(second.auth.completeAccess(link.token,'other-site',body())).rejects.toMatchObject({status:403});
+  expect(second.auth.account('').username).toBe('owner');
+  expect(second.authenticate(await second.login(nextPassword,'unchanged'))).toBe(true);
+  expect(first.auth.accessInfo(link.token,'original-site').mode).toBe('reset');
+});
+it('rolls back the password and profile and leaves the link usable when a storage write fails',async()=>{
+  const site=fixture();site.setOwner(password);const stored=site.store.state('owner'),profile=site.store.state('owner-profile');
+  const link=new OwnerAccessLinks(site.store.raw).issue('reset');
+  site.store.raw.exec("CREATE TEMP TRIGGER fail_account_write BEFORE UPDATE ON state WHEN NEW.key='owner-security' BEGIN SELECT RAISE(ABORT,'fixture storage failure'); END;");
+  await expect(site.auth.completeAccess(link.token,'failed-write',body('nico',nextPassword))).rejects.toThrow('fixture storage failure');
+  expect(site.store.state('owner')).toBe(stored);expect(site.store.state('owner-profile')).toBe(profile);
+  expect(site.auth.accessInfo(link.token,'still-valid').mode).toBe('reset');
+  site.store.raw.exec('DROP TRIGGER fail_account_write');
+  await expect(site.auth.completeAccess(link.token,'retry',body('nico',nextPassword))).resolves.toMatchObject({ok:true});
+  await expect(site.auth.completeAccess(link.token,'used',body())).rejects.toMatchObject({status:403});
+});
+it('throttles repeated invalid links without locking out ordinary password login',async()=>{
+  const clock=vi.spyOn(Date,'now').mockReturnValue(1800000000100),site=fixture();site.setOwner(password);
+  const link=new OwnerAccessLinks(site.store.raw).issue('reset');
+  for(let i=0;i<5;i++)expect(()=>site.auth.accessInfo('a'.repeat(64),'client')).toThrow();
+  expect(()=>site.auth.accessInfo(link.token,'client')).toThrow(expect.objectContaining({status:429}));
+  expect(site.authenticate(await site.login(password,'client'))).toBe(true);
+  clock.mockReturnValue(1800000002101);expect(site.auth.accessInfo(link.token,'client').mode).toBe('reset');
+});
 it('preserves content and settings while changing credentials and revoking every old session',async()=>{
   const site=fixture();site.setOwner(password);site.saveEntry(entrySchema.parse({id:'page',kind:'page',path:'/page/',title:'Keep content'}),null);
   const before=JSON.stringify(site.settings()),entry=JSON.stringify(site.store.get('entry','page')),token=await site.login(password),cli=site.cliToken();

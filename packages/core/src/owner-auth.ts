@@ -1,6 +1,6 @@
 import {join} from 'node:path';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
-import {randomBytes,scryptSync,scrypt,timingSafeEqual} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {Storage} from './storage.ts';
 import {digest} from '../../runtime-common/src/identity.ts';
 import {newTotpSecret,sealSecret,openSecret,totpStep} from './two-factor.ts';
@@ -10,6 +10,7 @@ import {OwnerSecurity} from './owner-security.ts';
 import {UAParser} from 'ua-parser-js';
 import {loadRelease} from './release-reader.ts';
 import {OwnerAccessLinks} from './owner-access-links.ts';
+import {currentPasswordHash,hashOwnerPassword,hashOwnerPasswordSync,verifyOwnerPassword} from './password-hash.ts';
 
 import {WeavaError} from '@weava/contracts';
 export class OwnerAuth {
@@ -22,9 +23,9 @@ export class OwnerAuth {
   setOwner(password: string, source:'browser'|'cli'='cli', network='') {
     validateOwnerPassword(password, this.profile().username);
     const existed = this.ownerExists();
-    const salt = randomBytes(16).toString('hex');
+    const stored = hashOwnerPasswordSync(password);
     this.store.raw.transaction(() => {
-      this.store.setState('owner', salt + ':' + scryptSync(password, salt, 64).toString('hex'));
+      this.store.setState('owner', stored);
       this.advanceSecurity();
       this.store.raw.prepare('UPDATE sessions SET expires=0').run();
       this.security.reset();
@@ -45,13 +46,13 @@ export class OwnerAuth {
     validateOwnerName(value.username);validateOwnerPassword(value.password,value.username);
     if(value.password!==value.confirmPassword)throw new WeavaError('两次输入的密码不一致。');
     if(this.loginInFlight>=2)throw new WeavaError('验证请求较多，请稍后重试。',429,{retryAfter:1,retryAt:Date.now()+1000});
-    const salt=randomBytes(16).toString('hex');this.loginInFlight++;
-    let key:Buffer;
-    try{key=await new Promise<Buffer>((resolve,reject)=>scrypt(value.password,salt,64,(error,key)=>error?reject(error):resolve(key)));}
+    this.loginInFlight++;
+    let stored:string;
+    try{stored=await hashOwnerPassword(value.password);}
     finally{this.loginInFlight--;}
     return new OwnerAccessLinks(this.store.raw).consume(token,grant=>{
       this.store.setState('owner-profile',JSON.stringify({...this.profile(),username:value.username}));
-      this.store.setState('owner',salt+':'+key.toString('hex'));
+      this.store.setState('owner',stored);
       if(grant.resetTwoFactor){this.store.setState('owner-totp','null');this.store.setState('owner-totp-pending','null');}
       this.advanceSecurity();this.store.raw.prepare('UPDATE sessions SET expires=0').run();
       this.security.reset();this.security.succeeded('access',network);
@@ -73,29 +74,26 @@ export class OwnerAuth {
     if (!stored) throw new WeavaError('请先设置站主密码。', 403);
     if (this.loginInFlight >= 2) throw new WeavaError('登录请求较多，请稍后重试。', 429, {retryAfter:1,retryAt:Date.now()+1000});
     this.security.reserve(scope,network);
-    const [salt, hash] = stored.split(':');
     this.loginInFlight++;
-    let actual: Buffer;
     try {
-      actual = await new Promise<Buffer>((resolve, reject) =>
-        scrypt(password, salt, 64, (error, key) => (error ? reject(error) : resolve(key))),
-      );
+      const valid = await verifyOwnerPassword(password, stored);
+      if (!valid || (username !== undefined && username !== this.profile().username)) {
+        this.security.failed(scope,network);
+        throw new WeavaError('账号或密码不正确。', 401);
+      }
+      if (this.store.state('owner') !== stored || this.store.state('owner-security') !== security)
+        throw new WeavaError('密码已重置，请使用新密码登录。', 401);
+      try { this.verifyFactor(code); } catch (error) {
+        if (error instanceof WeavaError && error.status === 401) this.security.failed(scope,network);
+        throw error;
+      }
+      const upgraded = scope === 'login' && !currentPasswordHash(stored)
+        ? await hashOwnerPassword(password) : undefined;
+      if(complete)this.security.succeeded(scope,network);
+      return { stored, security, upgraded };
     } finally {
       this.loginInFlight--;
     }
-    const expected = Buffer.from(hash, 'hex');
-    if (actual.length !== expected.length || !timingSafeEqual(actual, expected) || (username !== undefined && username !== this.profile().username)) {
-      this.security.failed(scope,network);
-      throw new WeavaError('账号或密码不正确。', 401);
-    }
-    if (this.store.state('owner') !== stored || this.store.state('owner-security') !== security)
-      throw new WeavaError('密码已重置，请使用新密码登录。', 401);
-    try { this.verifyFactor(code); } catch (error) {
-      if (error instanceof WeavaError && error.status === 401) this.security.failed(scope,network);
-      throw error;
-    }
-    if(complete)this.security.succeeded(scope,network);
-    return { stored, security };
   }
   private verifyFactor(code: string) {
     const factor = this.factor(); if (!factor) return;
@@ -118,6 +116,9 @@ export class OwnerAuth {
     const token = randomBytes(32).toString('hex');
     this.store.raw.transaction(() => {
       this.assertCredentials(verified);
+      // Upgrade only after full login proof. Existing browser sessions stay valid;
+      // a concurrent password change is checked again before either write.
+      if (verified.upgraded) this.store.setState('owner', verified.upgraded);
       this.store.raw.prepare('INSERT INTO sessions(token,expires) VALUES(?,?)').run(digest(token), Date.now() + 7 * 86400000);
       this.store.raw.prepare('INSERT INTO owner_sessions VALUES(?,?,?,?)').run(digest(token), Date.now(), Date.now(), (options.userAgent ?? '').slice(0, 300));
       this.store.raw.prepare('UPDATE sessions SET expires=0 WHERE token IN (SELECT token FROM sessions WHERE expires>? ORDER BY expires DESC LIMIT -1 OFFSET 20)').run(Date.now());

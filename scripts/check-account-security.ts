@@ -9,17 +9,20 @@ import { totpCode } from '../packages/core/src/two-factor.ts';
 
 // Current source, isolated data, HTTP requests only. No browser, package or real instance.
 const framework=resolve(import.meta.dirname,'..'),output='D:/Tools/cache/weava/account-security-'+Date.now();
+const programArg=process.argv.indexOf('--program'),programRoot=programArg<0?null:resolve(process.argv[programArg+1]);
+const cliArgs=programRoot?[join(programRoot,'runtime/weava.mjs')]:['--import','tsx',join(framework,'packages/cli/src/index.ts')];
 const root=join(output,'site'),adminDist=join(output,'admin'),password=randomBytes(24).toString('hex');
 mkdirSync(adminDist,{recursive:true});writeFileSync(join(adminDist,'index.html'),'<html><body>isolated-admin-entry</body></html>');
 const site=new Site(root);site.setOwner(password);site.close();
 const probe=createServer();await new Promise<void>(done=>probe.listen(0,'127.0.0.1',done));
 const port=(probe.address() as {port:number}).port;await new Promise<void>(done=>probe.close(()=>done()));
+writeFileSync(join(root,'site.json'),JSON.stringify({port}));
 const origin='http://127.0.0.1:'+port,log=openSync(join(output,'server.log'),'a');
-const child=spawn(process.execPath,[join(framework,'node_modules/astro/bin/astro.mjs'),'dev','--port',String(port),'--host','127.0.0.1'],{
-  cwd:join(framework,'apps/web'),windowsHide:true,stdio:['ignore',log,log],
-  env:{...process.env,WEAVA_SITE:root,WEAVA_FRAMEWORK:framework,WEAVA_ADMIN_DIST:adminDist,WEAVA_SOURCE_WORKER:'1',WEAVA_TRUST_PROXY:'1',WEAVA_TRUSTED_PROXIES:'127.0.0.1,::1',PORT:String(port),HOST:'127.0.0.1',ASTRO_TELEMETRY_DISABLED:'1',TEMP:output,TMP:output},
+const child=spawn(process.execPath,programRoot?[join(programRoot,'web/server/entry.mjs')]:[join(framework,'node_modules/astro/bin/astro.mjs'),'dev','--port',String(port),'--host','127.0.0.1'],{
+  cwd:programRoot??join(framework,'apps/web'),windowsHide:true,stdio:['ignore',log,log],
+  env:{...process.env,WEAVA_SITE:root,WEAVA_FRAMEWORK:programRoot??framework,WEAVA_ADMIN_DIST:adminDist,WEAVA_SOURCE_WORKER:programRoot?'0':'1',...(programRoot?{WEAVA_PROGRAM_ROOT:programRoot,WEAVA_WORKER:join(programRoot,'runtime/worker.mjs')}:{}),WEAVA_TRUST_PROXY:'1',WEAVA_TRUSTED_PROXIES:'127.0.0.1,::1',PORT:String(port),HOST:'127.0.0.1',ASTRO_TELEMETRY_DISABLED:'1',TEMP:output,TMP:output},
 });closeSync(log);
-const results:Record<string,boolean>={};
+const results:Record<string,boolean>={};let serverPid=0;
 let cookie='';
 async function call(path:string,body?:unknown,options:{anonymous?:boolean;bearer?:string;headers?:Record<string,string>}={}) {
   const response=await fetch(origin+'/api/admin/v1/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(!options.anonymous&&cookie?{Cookie:cookie}:{}),...(options.bearer?{Authorization:'Bearer '+options.bearer}:{}),...options.headers},body:body===undefined?undefined:JSON.stringify(body)});
@@ -29,12 +32,12 @@ async function login(code?:string) {
   const {response,value}=await call('login',{username:'owner',password,code},{anonymous:true});assert.equal(response.status,200,JSON.stringify(value));
   const header=response.headers.get('set-cookie')!;assert(header.includes('HttpOnly'));assert(header.includes('SameSite=Strict'));cookie=header.split(';')[0];return cookie;
 }
-function cli(args:string[]) {return spawnSync(process.execPath,['--import','tsx',join(framework,'packages/cli/src/index.ts'),'--site',root,...args],{cwd:framework,windowsHide:true,encoding:'utf8',timeout:15000,env:{...process.env,TEMP:output,TMP:output}});}
+function cli(args:string[]) {return spawnSync(process.execPath,[...cliArgs,'--site',root,...args],{cwd:framework,windowsHide:true,encoding:'utf8',timeout:15000,env:{...process.env,TEMP:output,TMP:output}});}
 try {
   let ready=false;
   for(let i=0;i<150;i++){
     if(child.exitCode!==null)throw new Error('Source server exited; see '+join(output,'server.log'));
-    try{if((await fetch(origin+'/__health')).ok){ready=true;break;}}catch{}
+    try{const response=await fetch(origin+'/__health',{headers:{Authorization:'Bearer '+readFileSync(join(root,'cli-token'),'utf8')}});if(response.ok){serverPid=(await response.json() as {pid:number}).pid;ready=true;break;}}catch{}
     await new Promise(done=>setTimeout(done,200));
   }
   assert(ready,'Source server did not start');
@@ -77,6 +80,7 @@ try {
   for(let i=0;i<5;i++)assert.equal((await call('login',{password:'wrong'},limitedClient)).response.status,401);
   const throttled=await call('login',{password},limitedClient);assert.equal(throttled.response.status,429);assert(Number(throttled.response.headers.get('retry-after'))>0);assert(throttled.value.details.retryAt>Date.now());results.retryAfter=true;
 } finally {
+  if(serverPid&&serverPid!==child.pid)try{process.kill(serverPid);}catch{}
   if(child.exitCode===null){child.kill();await new Promise<void>(done=>child.once('exit',()=>done()));}
 }
 const recoveredPassword='  violet meadow lantern phrase 2026!  ',file=join(output,'recovery-password.txt');writeFileSync(file,recoveredPassword+'\r\n');
@@ -87,4 +91,4 @@ const recovered=new Site(root);try{
   const events=JSON.stringify(recovered.auth.account('').events);assert(!events.includes(recoveredPassword));assert(events.includes('account-recovered'));
 }finally{recovered.close();}
 results.offlineCompleteRecoveryAndPrivateStatus=true;
-const report={passed:true,output,platform:process.platform,mode:'source HTTP and CLI; no browser or package',checks:results};writeFileSync(join(output,'results.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
+const report={passed:true,output,programRoot,platform:process.platform,mode:programRoot?'compiled HTTP and CLI; isolated account':'source HTTP and CLI; no browser or package',checks:results};writeFileSync(join(output,'results.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));

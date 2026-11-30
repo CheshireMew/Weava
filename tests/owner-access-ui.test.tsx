@@ -45,3 +45,14 @@ it('an anonymous visitor sees guidance, while the local-link holder can set up w
   await fill('账户名','nico');await fill('新密码','violet river lantern phrase!');await fill('确认新密码','violet river lantern phrase!');await submit();
   expect(host.textContent).toContain('账户已设置，请使用新密码登录');expect(host.textContent).toContain('进入网站');expect(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')?.value).toBe('nico');
 });
+it('accepts a newly opened link in the existing tab and clears the previous form when the link changes',async()=>{
+  mocks.api.mockImplementation(async(path:string,body:any)=>path==='session'?{authenticated:false,initialized:true,version:'test',accountLinks:true}:path==='account-access'?{...grant,mode:'reset',username:body.token==='b'.repeat(64)?'newOwner':'owner'}:{ok:true});
+  await act(async()=>root.render(<AdminRoot/>));expect(host.textContent).toContain('进入网站');
+  async function open(value:string){await act(async()=>{window.history.replaceState(null,'','/admin/#owner-access='+value);window.dispatchEvent(new Event('hashchange'));});}
+  await open(token);expect(host.textContent).toContain('重新设置账户');expect(window.location.href).not.toContain(token);
+  await fill('新密码','violet river lantern phrase!');await fill('确认新密码','violet river lantern phrase!');
+  await open('b'.repeat(64));expect(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')?.value).toBe('newOwner');
+  expect([...host.querySelectorAll<HTMLInputElement>('input[autocomplete="new-password"]')].map(input=>input.value)).toEqual(['','']);
+  mocks.api.mockRejectedValue(new Error('expired'));await open('c'.repeat(64));
+  expect(host.textContent).toContain('重新生成设置链接');expect(host.querySelector('form')).toBeNull();
+});
