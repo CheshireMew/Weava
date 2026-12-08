@@ -2,6 +2,8 @@ import {expect, it} from 'vitest';
 import {load} from 'cheerio';
 import {renderDocument, articleOutline} from '../packages/core/src/documents.ts';
 import {composeMetadata, type PageMetadata} from '../packages/core/src/seo.ts';
+import MarkdownIt from 'markdown-it';
+import {createMarkdownParser} from '../packages/runtime-common/src/markdown.ts';
 
 const render = (source: string) => load(renderDocument({version: 1, format: 'markdown', source}), null, false);
 
@@ -12,6 +14,53 @@ it('renders headings, emphasis, escapes, hard breaks, reference links and nested
   expect($('code').text()).toBe('行内 <tag>'); expect($.text()).toContain('*星号*'); expect($('br')).toHaveLength(1);
   expect($('a').first().attr('href')).toBe('https://example.com/a_(b)'); expect($('a').first().attr('title')).toBe('参考标题');
   expect($('ol').attr('start')).toBe('3'); expect($('ol ul li').text()).toBe('子项');
+});
+
+it.each([
+  ['- **观察名单。**挑出优质企业。', '观察名单。', '观察名单。挑出优质企业。'],
+  ['**当时状态：**11 月 20 日。', '当时状态：', '当时状态：11 月 20 日。'],
+  ['正文**“中文引号”**继续。', '“中文引号”', '正文“中文引号”继续。'],
+  ['正文**（补充说明）**继续。', '（补充说明）', '正文（补充说明）继续。'],
+  ['正文**「重点」**继续。', '「重点」', '正文「重点」继续。'],
+  ['**重要！**请留意。', '重要！', '重要！请留意。'],
+  ['**结论……**继续观察。', '结论……', '结论……继续观察。'],
+])('renders bold with Chinese punctuation in %s without inserting spaces', (source, bold, text) => {
+  const $ = render(source);
+  expect($('strong').text()).toBe(bold);
+  expect($.text().trim()).toBe(text);
+});
+
+it('keeps nested emphasis, links and table cells inside Chinese-punctuation bold', () => {
+  const $ = render('***重点。***正文\n\n**结论：*继续观察*。**正文\n\n[**“来源”**](https://example.com/source)\n\n| 项目 |\n| --- |\n| **状态：**有效 |');
+  expect($('strong').map((_, el) => $(el).text()).get()).toEqual(['重点。', '结论：继续观察。', '“来源”', '状态：']);
+  expect($('strong em,em strong').map((_, el) => $(el).text()).get()).toEqual(['重点。', '继续观察']);
+  expect($('a strong').text()).toBe('“来源”');
+  expect($('td').text()).toBe('状态：有效');
+  expect($.text()).not.toContain('**');
+});
+
+it('leaves literal stars, code, destinations, attributes and ordinary delimiter rules intact', () => {
+  const literal = '**状态：**正文';
+  const $ = render('`' + literal + '`\n\n```md\n' + literal + '\n```\n\n\\*\\*状态：\\*\\*正文\n\n[来源](https://example.com/**状态：**正文 "**标题。**正文")\n\n<span title="**属性。**正文">普通文字</span>\n\n*单星号。*正文\n\n__下划线。__正文\n\n**Note.**next\n\n** 未紧贴文字。**正文\n\n**未闭合。正文');
+  expect($('strong,em')).toHaveLength(0);
+  expect($('code').first().text()).toBe(literal);
+  expect($('pre code').text()).toBe(literal + '\n');
+  expect($.text()).toContain(literal);
+  expect(decodeURI($('a').attr('href')!)).toBe('https://example.com/**状态：**正文');
+  expect($('a').attr('title')).toBe('**标题。**正文');
+  const raw = load(createMarkdownParser().render('<span title="**属性。**正文">普通文字</span>'), null, false);
+  expect(raw('span').attr('title')).toBe('**属性。**正文');
+  expect(raw('strong')).toHaveLength(0);
+});
+
+it('keeps the Chinese bold extension local to each Weava parser', () => {
+  const source = '**状态：**正文', strict = new MarkdownIt(), before = strict.render(source);
+  const first = createMarkdownParser(), second = createMarkdownParser();
+  expect(first.render(source)).toContain('<strong>状态：</strong>正文');
+  expect(second.render(source)).toBe(first.render(source));
+  expect(strict.render(source)).toBe(before);
+  expect(new MarkdownIt().render(source)).toBe(before);
+  expect(before).toContain('**状态：**正文');
 });
 
 it('retains table alignment, escaped pipes and inline formatting', () => {

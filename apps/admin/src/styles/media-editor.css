@@ -34,6 +34,7 @@
 .editor-media-edit:hover { background: #fff; }
 .editor-media-preview.is-video .editor-media-edit { top: 8px; bottom: auto; }
 .editor-media-preview.is-audio, .editor-media-preview.is-file { display: inline-flex; align-items: center; gap: 8px; }
+.editor-media-preview.is-audio > audio { min-width: 0; }
 .editor-media-preview.is-audio .editor-media-edit, .editor-media-preview.is-file .editor-media-edit { position: static; flex-shrink: 0; }
 .modal.media-edit-dialog { width: 480px; max-width: calc(100vw - 32px); }
 .media-edit-close { width: 32px; height: 32px; min-height: 32px; padding: 6px; border: 0; background: transparent; }

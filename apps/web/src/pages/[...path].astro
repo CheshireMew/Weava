@@ -98,7 +98,7 @@ const discussion=interactive?engagement.summary(entry!.id,/^[a-f0-9]{64}$/.test(
     data-track={!preview && !privateArticle && !missing ? 'true' : 'false'}
   >
     <a class="skip" href="#main">{t("跳到正文")}</a>
-    {headerRegion ? <header class="wrap" set:html={headerRegion} /> : <header class="site-header wrap">
+    {headerRegion ? <header class="wrap" set:html={headerRegion} /> : <header class="site-header wrap" data-weava-admin-actions>
       <a class="brand" href="/"
         >{
           settings.logo ? (

@@ -82,6 +82,25 @@ it('keeps extended writing formats through repeated visual editing, Markdown and
   let next = source;
   for (let pass = 0; pass < 3; pass++) {next = roundTrip(next).source; expect(inspect(next)).toEqual(original);}
 });
+it('retains Chinese-punctuation bold through visual editing, Markdown and public rendering', () => {
+  let next = '- **观察名单。**挑出优质企业。\n- **当时状态：**11 月 20 日。\n\n正文**“重点”**继续，**结论：*继续观察*。**正文。';
+  const bold = ['观察名单。', '当时状态：', '“重点”', '结论：继续观察。'];
+  const inspectBold = (document: Parameters<typeof renderDocument>[0]) => {
+    const $ = load(renderDocument(document), null, false);
+    // Lexical may split a bold span around italic text into adjacent strong nodes.
+    expect($('strong').text()).toBe(bold.join(''));
+    expect($('em').text()).toBe('继续观察');
+    expect($.text()).not.toContain('**');
+    return $.text().replace(/\s+/g, '');
+  };
+  const text = inspectBold(document(next));
+  for (let pass = 0; pass < 2; pass++) {
+    const result = roundTrip(next);
+    expect(inspectBold(result.lexical)).toBe(text);
+    next = result.source;
+    expect(inspectBold(document(next))).toBe(text);
+  }
+});
 it('balances adjacent overlapping emphasis, color, highlight and literal code', () => {
   const instance = editor();
   instance.update(() => $getRoot().append($createParagraphNode().append(

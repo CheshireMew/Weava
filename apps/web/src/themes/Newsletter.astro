@@ -112,9 +112,8 @@ const discussion = loadedDiscussion ?? { likes: 0, comments: 0, liked: false, it
         {settings.logo ? <img {...imageAttributes(site, settings.logo, {width:34,height:34})} alt="" decoding="async" /> : <span class="nl-monogram">{settings.name.slice(0, 1)}</span>}
       </a>
       <a class="nl-publication" href="/">{settings.name}</a>
-      <div class="nl-header-actions">
+      <div class="nl-header-actions" data-weava-admin-actions>
         <a class="nl-icon" href="/search/" aria-label={t("搜索文章")}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg></a>
-        {owner && <a class="nl-dashboard" href={`${site.auth.adminPath()}/`}>{t("后台")}</a>}
       </div>
     </header>}
     {!headerRegion && <nav class="nl-navigation" aria-label={t("主导航")}>

@@ -12,3 +12,5 @@ export {
   assertRequestOrigin,
   assertRequestTransport,
 } from '../request-safety.ts';
+export { applyReferralLinks } from '../referral-links.ts';
+export { addOwnerNavigation } from '../owner-navigation.ts';

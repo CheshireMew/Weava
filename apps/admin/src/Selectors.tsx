@@ -177,7 +177,7 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
               </>
             )}
             <input
-              data-autofocus
+              data-autofocus={picker.type === 'content' ? '' : undefined}
               aria-label={picker.type === 'media' ? '搜索媒体' : '查找内容'}
               placeholder="搜索"
               value={q}

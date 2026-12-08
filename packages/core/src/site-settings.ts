@@ -2,7 +2,7 @@ import { saveTerm, ensureTerm } from './taxonomy.ts';
 
 import { webUrl } from './seo.ts';
 import type { Term } from '@weava/contracts';
-import { WeavaError, type Settings, siteSeoSchema, advertisementsSchema } from '@weava/contracts';
+import { WeavaError, type Settings, siteSeoSchema, advertisementsSchema, referralLinksSchema } from '@weava/contracts';
 import type { Site } from './site.ts';
 import { siteInfoSchema } from '../../contracts/src/site-info.ts';
 import { sidebarSchema } from '../../contracts/src/site-presentation.ts';
@@ -19,6 +19,8 @@ export class SiteSettings {
     return this.site.store.get('settings', 'site')!;
   }
   saveSettings(value: Settings, revision: number) {
+    if (value.referralLinks !== undefined)
+      value = { ...value, referralLinks: referralLinksSchema.parse(value.referralLinks) };
     if(value.mediaUploadLimits)value={...value,mediaUploadLimits:mediaUploadLimits.parse(value.mediaUploadLimits)};
     if(value.extensions.notes!==undefined){const path=value.extensions.notes?.path;if(typeof path!=='string'||!path.startsWith('/')||path==='/'||path.includes('?')||path.includes('#')||isReservedContentPath(normalizePath(path)))throw new WeavaError('随笔入口需要使用普通站内页面路径。');value={...value,extensions:{...value.extensions,notes:{...value.extensions.notes,path:normalizePath(path)}}};}
     if (value.sidebar) {

@@ -59,6 +59,23 @@ async function fill(text: string, value: string) {
   });
 }
 async function autosave() { await act(async () => { await vi.advanceTimersByTimeAsync(850); }); }
+it('edits referral rules in website settings and autosaves only complete active rows', async () => {
+  await render(<SettingsPanel row={settings} themes={[]} panels={[]} layouts={[]} save={save} onError={onError} />);
+  await click('邀请链接'); await click('添加邀请链接'); await autosave();
+  expect(save).not.toHaveBeenCalled();
+  await fill('网站网址', 'https://exchange.example/join?ref=OWNER&lang=zh'); await autosave();
+  expect(field('邀请码').value).toBe('OWNER'); expect(field('网址参数').value).toBe('ref');
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ referralLinks: [expect.objectContaining({ code: 'OWNER', parameter: 'ref', enabled: true })] }), 1);
+  await fill('邀请码', 'CHANGED'); await autosave();
+  expect(host.querySelector('output')?.textContent).toContain('ref=CHANGED&lang=zh');
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ referralLinks: [expect.objectContaining({ code: 'CHANGED' })] }), 2);
+  await act(async () => host.querySelector<HTMLInputElement>('.referral-link-actions input[type=checkbox]')!.click()); await autosave();
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ referralLinks: [expect.objectContaining({ enabled: false })] }), 3);
+  await click('基本信息'); await click('邀请链接'); expect(field('邀请码').value).toBe('CHANGED');
+  await click('移除'); await autosave();
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ referralLinks: [] }), 4);
+  expect(onError).not.toHaveBeenCalled();
+});
 it('shows offline and retrying settings until the unsynced edit reaches the server',async()=>{
  let connected=false;
  const online=vi.spyOn(navigator,'onLine','get').mockImplementation(()=>connected);

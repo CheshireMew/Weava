@@ -136,3 +136,11 @@
 .entry-state.archived .status-dot { background: #8a96a3; }
 .entry-private { display: inline-block; flex-shrink: 0; font-size: var(--font-xs); color: var(--ink-muted); }
 
+.referral-link-setting { padding: 20px 0; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+.referral-link-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.referral-link-fields > * { min-width: 0; }
+.referral-link-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; }
+.referral-link-actions label { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; }
+.referral-link-actions input { width: auto; }
+.referral-link-preview { display: block; overflow-wrap: anywhere; font-size: 13px; margin-top: 12px; }
+@media (max-width: 700px) { .referral-link-fields { grid-template-columns: minmax(0, 1fr); } }

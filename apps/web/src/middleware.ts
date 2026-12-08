@@ -1,5 +1,5 @@
 import { defineMiddleware } from 'astro:middleware';
-import { WeavaError } from '@weava/contracts';
+import { WeavaError, textFor } from '@weava/contracts';
 import {
   site,
   siteExtension,
@@ -14,6 +14,8 @@ import {
 import { isAdminPage } from '@weava/core/http';
 import { assertRequestTransport } from '@weava/core/http';
 import { localizeCodeControls } from '@weava/core/http';
+import { applyReferralLinks } from '@weava/core/http';
+import { addOwnerNavigation } from '@weava/core/http';
 import { PublicResponseCache, conditionalPublicResponse } from '@weava/core/http';
 import { digest } from '../../../packages/runtime-common/src/identity.ts';
 import { advertiseCurrentSitemap } from './public-documents.ts';
@@ -77,19 +79,30 @@ export const onRequest = defineMiddleware(async (context, next) => {
       !admin &&
       !programAsset &&
       !/^\/(?:media|api|site-assets)\//.test(context.url.pathname) &&
-      response.status === 200 &&
+      (response.status === 200 || response.status === 404) &&
       response.headers.get('content-type')?.includes('text/html')
     ) {
       const release = context.locals.weavaRelease;
-      if (release) {
-        const html = localizeCodeControls(
-          await (await siteExtension).transformHtml(await response.text(), release, context.url),
+      let html = await response.text();
+      if (release && response.status === 200) {
+        html = localizeCodeControls(
+          applyReferralLinks(
+            await (await siteExtension).transformHtml(html, release, context.url),
+            release.settings.referralLinks,
+            release.settings.domain,
+          ),
           release.settings.language,
         );
-        const headers = new Headers(response.headers);
-        headers.delete('Content-Length');
-        response = new Response(html, { status: response.status, headers });
       }
+      html = addOwnerNavigation(html, {
+        owner: site.authenticate(context.cookies.get('weava-session')?.value ?? '') &&
+          !(context.url.pathname.startsWith('/__preview/') && context.url.searchParams.get('embedded') === '1'),
+        adminPath: site.auth.adminPath(),
+        label: textFor(release?.settings.language ?? site.settings().value.language)('后台'),
+      });
+      const headers = new Headers(response.headers);
+      headers.delete('Content-Length');
+      response = new Response(html, { status: response.status, headers });
     }
     if (!cached && context.request.method === 'GET')
       await publicResponses.remember(cacheKey, response);

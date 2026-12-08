@@ -28,7 +28,6 @@
 .newsletter .nl-header-actions { justify-self: end; display: flex; align-items: center; gap: 19px; }
 .newsletter .nl-icon { display: inline-flex; width: 22px; height: 26px; align-items: center; justify-content: center; }
 .newsletter .nl-icon svg { width: 21px; height: 21px; }
-.newsletter .nl-dashboard { padding: 6px 13px; background: #f1f1f1; border-radius: 5px; font-size: 12px; font-weight: 650; }
 .newsletter .nl-navigation { height: 47px; display: flex; justify-content: center; align-items: stretch; gap: 26px; border-bottom: 1px solid var(--nl-line); font-size: 13px; }
 .newsletter .nl-navigation .nav-branch { position: relative; }
 .newsletter .nl-navigation .nav-children { display: none; position: absolute; top: 100%; left: 0; z-index: 20; min-width: 170px; padding: 12px; background: var(--paper, #fff); box-shadow: 0 8px 32px #0002; border-radius: 8px; }
@@ -101,6 +100,8 @@
 .newsletter .nl-private { display: inline-block; font-size: 12px; border: 1px solid #ddd; padding: 2px 9px; border-radius: 4px; margin-top: 12px; }
 .newsletter .nl-prose { max-width: 720px; margin-inline: auto; font-size: 17px; line-height: 1.95; overflow-wrap: anywhere; }
 .newsletter .nl-prose p { margin: 1.4em 0; }
+.newsletter .nl-prose :is(li, blockquote, td, th) > :first-child { margin-block-start: 0; }
+.newsletter .nl-prose :is(li, blockquote, td, th) > :last-child { margin-block-end: 0; }
 .newsletter .nl-prose h2 { margin: 1.8em 0 .7em; font-size: 27px; }
 .newsletter .nl-prose h3 { margin: 1.5em 0 .6em; font-size: 22px; }
 .newsletter .nl-prose a { color: #333; text-decoration: underline; text-underline-offset: 3px; }
@@ -222,7 +223,6 @@
   .newsletter .nl-header { height: 58px; padding: 0 20px; }
   .newsletter .nl-publication { font-size: 18px; }
   .newsletter .nl-header-actions { gap: 12px; }
-  .newsletter .nl-dashboard { display: none; }
   .newsletter .nl-navigation { gap: 24px; overflow-x: auto; justify-content: flex-start; padding-inline: 20px; scrollbar-width: none; }
   .newsletter .nl-lead { grid-template-columns: 1fr; gap: 0; margin-top: 20px; }
   .newsletter .nl-feature { padding-right: 0; border-right: 0; }

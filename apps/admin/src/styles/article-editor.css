@@ -32,12 +32,7 @@
 .article-editor .entry-metadata + [data-field-path] { margin-top: 24px; }
 .article-editor .visual-editor { padding: 0; min-height: calc(100dvh - 310px); color: #3b3b3b; font-family: var(--writing-font); font-size: 20px; line-height: 1.65; }
 .article-editor .editor-placeholder { top: 0; font-family: var(--writing-font); font-size: 20px; line-height: 1.65; }
-.article-editor .editor-paragraph { margin-bottom: 12px; }
-.article-editor .visual-editor :is(ol, ul) { margin-block: 1.2em; padding-inline-start: 1.5em; }
-.article-editor .visual-editor > ol > li:not(.editor-nested-listitem) { margin-block: 1.2em; }
 .article-editor .visual-editor ol > li::marker { font-family: var(--writing-font); font-weight: 400; font-variant-numeric: lining-nums proportional-nums; }
-.article-editor .visual-editor :is(ol, ul) :is(ol, ul) { margin-block: .4em; }
-.article-editor .visual-editor .editor-nested-listitem { list-style: none; }
 .article-editor .visual-editor h1, .article-editor .visual-editor h2, .article-editor .visual-editor h3 { font-family: var(--writing-font); line-height: 1.5; margin-block: 38px 20px; letter-spacing: -0.02em; text-wrap: wrap; }
 .article-editor .visual-editor h1 { font-size: 32px; }
 .article-editor .visual-editor h2 { font-size: 28px; }

@@ -273,6 +273,12 @@ video {
   line-height: 1.95;
   overflow-wrap: anywhere;
 }
+.prose :is(p, li, blockquote) { line-height: inherit; }
+.prose :is(ol, ul) { padding-inline-start: 1.5em; }
+.prose :is(ol, ul) :is(ol, ul) { margin-block: .4em 0; }
+.prose li + li { margin-block-start: .6em; }
+.prose :is(li, blockquote, td, th) > :first-child { margin-block-start: 0; }
+.prose :is(li, blockquote, td, th) > :last-child { margin-block-end: 0; }
 .prose h2 {
   margin-top: 2em;
   line-height: 1.4;

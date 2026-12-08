@@ -209,7 +209,7 @@ input[type='checkbox'] {
 .editor-task-checked::before { content: '☑'; }
 .editor-quote {
   border-left: 1px solid var(--line);
-  margin-left: 0;
+  margin-inline: 0;
   padding-left: 20px;
   color: var(--ink-muted);
 }
@@ -240,7 +240,14 @@ input[type='checkbox'] {
 .editor-paragraph {
   margin-bottom: 12px;
 }
-.visual-editor p { line-height: inherit; }
+.visual-editor :is(p, li, blockquote) { line-height: inherit; }
+.visual-editor :is(p, blockquote, ol, ul) { margin-block: 0 12px; }
+.visual-editor :is(ol, ul) { padding-inline-start: 1.5em; }
+.visual-editor li { margin-block: 0; }
+.visual-editor li + li { margin-block-start: 12px; }
+.visual-editor :is(ol, ul) :is(ol, ul) { margin-block: .4em 0; }
+.visual-editor .editor-nested-listitem { list-style: none; margin-block: 0; }
+.visual-editor :is(li, blockquote, td, th) > :last-child { margin-block-end: 0; }
 .visual-editor hr.editor-divider { position: relative; height: 1px; margin: 32px 0; padding: 0; border: 0; background: var(--line); cursor: default; }
 .visual-editor hr.editor-divider::after { content: ''; position: absolute; inset: -8px 0; }
 .visual-editor hr.editor-divider-selected { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--accent), 0 0 0 5px color-mix(in srgb, var(--accent) 20%, transparent); }
@@ -254,6 +261,7 @@ input[type='checkbox'] {
   border-collapse: collapse;
   width: 100%;
   margin: 20px 0;
+  font: inherit;
 }
 .editor-table-scroll { max-width: 100%; overflow-x: auto; margin-block: 20px; }
 .editor-table-scroll > .editor-table { margin-block: 0; }
@@ -261,7 +269,9 @@ input[type='checkbox'] {
   border: 1px solid var(--line);
   padding: 8px;
   min-width: 70px;
+  vertical-align: top;
 }
+.visual-editor th.editor-cell { color: inherit; font-weight: 700; background: var(--surface-secondary); }
 .source-toolbar {
   border-block: 1px solid var(--line);
   padding: 9px 0;

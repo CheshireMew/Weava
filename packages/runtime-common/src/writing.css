@@ -10,6 +10,11 @@
 .weava-align-center { text-align: center; }
 .weava-align-right { text-align: right; }
 .weava-align-justify { text-align: justify; }
+/* Superscripts and subscripts share the surrounding line box. */
+:is(.visual-editor, .prose, .article-body, .revision-prose) :is(sub, sup) { position: relative; font-size: .75em; line-height: 0; vertical-align: baseline; }
+:is(.visual-editor, .prose, .article-body, .revision-prose) sup { top: -.5em; }
+:is(.visual-editor, .prose, .article-body, .revision-prose) sub { bottom: -.25em; }
+:is(.visual-editor, .prose, .article-body, .revision-prose) :is(img, video, audio, iframe) { max-width: 100%; }
 a.weava-link-button, .prose a.weava-link-button, .newsletter .nl-prose a.weava-link-button { display: inline-block; padding: .65em 1.1em; border-radius: 6px; background: var(--accent, #d63d0b); color: #fff; font-family: system-ui, sans-serif; font-size: .9em; font-weight: 600; text-decoration: none; line-height: 1.4; }
 a.weava-link-button:hover, .prose a.weava-link-button:hover, .newsletter .nl-prose a.weava-link-button:hover { opacity: .88; color: #fff; }
 .weava-details { margin-block: 1.5em; border-block: 1px solid #e4e4e4; padding: 1em 0; }

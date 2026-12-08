@@ -17,6 +17,7 @@ import type { SiteInfo } from '../../../packages/contracts/src/site-info.ts';
 import TaxonomyManager, { useTaxonomyEditor } from './TaxonomyManager.tsx';
 import { FeaturedSettings } from './FeaturedSettings.tsx';
 import { SidebarSettings } from './SidebarSettings.tsx';
+import { ReferralLinkSettings } from './ReferralLinkSettings.tsx';
 import { AutosaveStatus } from './AutosaveStatus.tsx';
 import { settingsSchema } from '../../../packages/contracts/src/api-models.ts';
 import { api } from './api.ts';
@@ -187,6 +188,7 @@ export default function SettingsPanel({
           />
         </section>
 </> },
+        { id: 'referrals', label: '邀请链接', content: <ReferralLinkSettings value={value.referralLinks} onChange={referralLinks => set({ referralLinks })} /> },
         { id: 'ads', label: '广告', content: <>        <AdvertisementSettings
           value={value.advertisements}
           onChange={(advertisements) => set({ advertisements })}

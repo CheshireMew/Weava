@@ -5,6 +5,7 @@ import { pageMetadata, type PageMetadata } from '@weava/core/seo';
 import { load } from 'cheerio';
 import { releaseIndex } from '@weava/core/publication';
 import { publishedHasVideo } from '@weava/core/publication';
+import { applyReferralLinks } from '@weava/core/http';
 
 /** Older migrated sites still serve robots.txt from their site-owned extension. */
 export async function advertiseCurrentSitemap(response: Response, release: Release | null | undefined): Promise<Response> {
@@ -83,7 +84,7 @@ export function publicDocumentResponse(release: Release, url: URL, metadata?: Ma
             if (mode === 'full') {
               const body = load(sanitize(v.html), null, false);
               body('[href],[src],[poster]').each((_i, element) => { for (const attribute of ['href','src','poster']) { const value = body(element).attr(attribute); if (value) try { body(element).attr(attribute,new URL(value, release.settings.domain + v.path).href); } catch {} } });
-              full = '<content:encoded>' + e(body.html()) + '</content:encoded>';
+              full = '<content:encoded>' + e(applyReferralLinks(body.html(), release.settings.referralLinks, release.settings.domain)) + '</content:encoded>';
             }
             return `<item><title>${e(v.title)}</title><link>${e(new URL(v.path, release.settings.domain).href)}</link><guid isPermaLink="false">${e(v.id)}</guid><description>${e(v.description)}</description>${full}${date}</item>`;
           })

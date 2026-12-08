@@ -1,6 +1,8 @@
 import MarkdownIt from 'markdown-it';
 import footnote from 'markdown-it-footnote';
 
+const isCjkPunctuation = (character: string) => /\p{P}/u.test(character) && /[\u3001-\u303f\uff01-\uff65‘’“”…—]/u.test(character);
+
 export interface MarkdownFootnote { label: string; source: string }
 export function markdownFootnotes(env: any): MarkdownFootnote[] {
   return (env.footnotes?.list ?? []).map((note: any, index: number) => ({
@@ -12,6 +14,22 @@ export function markdownFootnotes(env: any): MarkdownFootnote[] {
 /** One syntax parser for published HTML and the visual Markdown editor. */
 export function createMarkdownParser() {
   const parser = new MarkdownIt({html: true, linkify: false, typographer: false}).use(footnote);
+  // Relax punctuation boundaries for **bold** in Chinese prose. Keep the
+  // normal delimiter pairing, nesting, escapes and code handling, and scope
+  // the change to this parser rather than MarkdownIt's shared State prototype.
+  parser.inline.State = class extends parser.inline.State {
+    override scanDelims(start: number, canSplitWord: boolean) {
+      const scanned = super.scanDelims(start, canSplitWord);
+      if (this.src[start] !== '*' || scanned.length < 2) return scanned;
+      const before = this.src.charAt(start - 1), end = start + scanned.length;
+      const after = end < this.posMax ? this.src.charAt(end) : '';
+      return {
+        ...scanned,
+        can_open: scanned.can_open || isCjkPunctuation(after),
+        can_close: scanned.can_close || isCjkPunctuation(before),
+      };
+    }
+  };
   // Retain the authored Markdown of each definition before the footnote plugin
   // moves its tokens to the end of the document. No HTML-to-text conversion.
   parser.core.ruler.before('footnote_tail', 'weava-footnote-sources', state => {

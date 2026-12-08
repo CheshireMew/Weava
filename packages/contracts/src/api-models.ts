@@ -2,6 +2,7 @@ import {blockControlSchema} from './blocks.ts';
 import * as z from 'zod';
 import { siteInfoSchema } from './site-info.ts';
 import { sidebarSchema } from './site-presentation.ts';
+import { referralLinksSchema } from './referral-links.ts';
 import { apiErrorSchema as errorSchema } from './session-api.ts';
 export { errorSchema };
 import { publicationPlanSchema, publicationPlanValueSchema } from './publication-plans.ts';
@@ -20,7 +21,7 @@ export const page = <T extends z.ZodType>(items: T) => z.object({ items: z.array
 const navigation: z.ZodType<Navigation> = z.lazy(() => z.object({ label: z.string(), url: z.string(), children: z.array(navigation).optional() }));
 export const themeConfig = z.object({ accent: z.string(), background: z.string(), font: z.string(), width: z.number(), radius: z.number(), spacing: z.number() });
 export const termSchema = z.object({ id, kind: z.enum(['category','tag']), label: z.string(), slug: z.string(), parentId: z.string().optional(), archived: z.boolean().optional() });
-export const settingsSchema = z.object({ mediaUploadLimits:mediaUploadLimits.optional(),rssMode:z.enum(['summary','full']).optional(),featuredOrder:z.array(z.string()).max(1000).optional(),sidebar:sidebarSchema.optional(),siteInfo:siteInfoSchema.optional(),name: z.string(), domain: z.string(), language: z.string(), timezone: z.string(), description: z.string(), logo: z.string(), theme: z.string(), navigation: z.array(navigation), footer: z.string(), themeConfig, advertisements: advertisementsSchema.optional(),
+export const settingsSchema = z.object({ mediaUploadLimits:mediaUploadLimits.optional(),rssMode:z.enum(['summary','full']).optional(),featuredOrder:z.array(z.string()).max(1000).optional(),sidebar:sidebarSchema.optional(),siteInfo:siteInfoSchema.optional(),referralLinks:referralLinksSchema.optional(),name: z.string(), domain: z.string(), language: z.string(), timezone: z.string(), description: z.string(), logo: z.string(), theme: z.string(), navigation: z.array(navigation), footer: z.string(), themeConfig, advertisements: advertisementsSchema.optional(),
   taxonomies: z.array(termSchema.partial().extend({ id, label: z.string(), description: z.string().optional() })), extensions: jsonObject, sourceUrl: z.string(), commentModeration: z.boolean().optional(), themeSettings: z.record(z.string(),themeConfig).optional(), seo: siteSeoSchema.optional(), regions: z.object({ header:z.string().optional(), before:z.string().optional(), after:z.string().optional(), footer:z.string().optional() }).optional() });
 export const entryRecord = record(entrySchema);
 export const referenceRecord = record(entrySchema.pick({ id:true, title:true, path:true, kind:true, type:true }));

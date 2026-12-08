@@ -25,7 +25,7 @@
 .editor-details > summary button { margin-left: 12px; padding: 2px 8px; font-size: 12px; font-weight: 400; }
 .editor-details-content { padding-top: 1em; }
 .editor-footnote { display: inline; }
-.editor-footnote button { font: inherit; color: var(--accent); padding: 0 2px; border: 0; background: transparent; cursor: pointer; }
+.editor-footnote button { display: inline; min-height: 0; font: inherit; line-height: 0; color: var(--accent); padding: 0 2px; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
 .editor-footnote sup { line-height: 0; font-size: .72em; }
 .writing-snippets-dialog { width: min(820px, calc(100vw - 32px)); }
 .writing-snippet-search { display: flex; gap: 8px; }

@@ -10,6 +10,7 @@ export * from './analytics.ts';
 export * from './fields.ts';
 export * from './content-blocks.ts';
 export * from './content-format.ts';
+export * from './referral-links.ts';
 export const VERSION = '0.2.0';
 export const API_VERSION = 1;
 export const schemaTypes = ['Article', 'TechArticle', 'WebPage', 'CollectionPage', 'AboutPage', 'ProfilePage', 'Product', 'SoftwareApplication', 'CreativeWork'] as const;
@@ -246,6 +247,7 @@ export interface Settings {
   sidebar?: import('./site-presentation.ts').SiteSidebar;
   siteInfo?: import('./site-info.ts').SiteInfo;
   advertisements?: import('./advertisements.ts').Advertisements;
+  referralLinks?: import('./referral-links.ts').ReferralLink[];
   commentModeration?: boolean;
   themeSettings?: Record<string, Settings['themeConfig']>;
   seo?: z.infer<typeof siteSeoSchema>;
