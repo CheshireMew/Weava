@@ -108,7 +108,9 @@ export async function convertCryptoSite(
     copyFileSync(join(extensionAssets, 'browser.js'), join(templates, 'crypto-business.js'));
     copyFileSync(join(extensionAssets, 'announcements.js'), join(templates, 'announcements.js'));
     for (const name of ['equities.css', 'equities.js'])
-      if (existsSync(join(source, 'themes/crypto', name)))
+      if (existsSync(join(extensionAssets, name)))
+        copyFileSync(join(extensionAssets, name), join(templates, name));
+      else if (existsSync(join(source, 'themes/crypto', name)))
         copyFileSync(join(source, 'themes/crypto', name), join(templates, name));
     if (sourceBuild)
       await build({

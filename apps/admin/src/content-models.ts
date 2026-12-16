@@ -74,6 +74,8 @@ export interface EntryScheduleModel {
 export interface EntryMoreActionsModel {
   record: EntryRecord | null;
   withdraw: (archive?: boolean) => Promise<void>;
+  exportContent: () => Promise<void>;
+  setError: (message: string) => void;
 }
 export interface EntrySettingsModel {
   record: EntryRecord | null;

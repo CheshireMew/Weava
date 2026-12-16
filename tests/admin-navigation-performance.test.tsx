@@ -4,13 +4,13 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../apps/admin/src/App.tsx';
 import { adminQueries } from '../apps/admin/src/query-cache.ts';
-const mocks = vi.hoisted(() => ({ api: vi.fn(), flush: vi.fn(), select: vi.fn(), clear: vi.fn(), onPublished: undefined as undefined | (() => Promise<void>), selection: { current: 0 }, session: { record: null as any }, publication: {} as any, settings: { state: {}, resumePending: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ api: vi.fn(), flush: vi.fn(), prepare: vi.fn(), select: vi.fn(), clear: vi.fn(), onPublished: undefined as undefined | ((review:any) => Promise<void>), selection: { current: 0 }, session: { record: null as any }, publication: {} as any, settings: { state: {}, resumePending: vi.fn() } }));
 vi.mock('../apps/admin/src/api.ts', () => ({ api: Object.assign(mocks.api, { request: mocks.api }) }));
-vi.mock('../apps/admin/src/EditSessions.tsx', () => ({ useEditSessions: () => ({ flush: mocks.flush }) }));
+vi.mock('../apps/admin/src/EditSessions.tsx', () => ({ useEditSessions: () => ({ flush: mocks.flush, prepare: mocks.prepare }) }));
 vi.mock('../apps/admin/src/Fields.tsx', () => ({ FieldWidgetsProvider: ({ children }: any) => children }));
 vi.mock('../apps/admin/src/useContentWorkspace.ts', () => ({ useContentWorkspace: () => {
   const [, update] = useState(0);
-  return {editor:{record:mocks.session.record,dirty:false},library:{setStatus:vi.fn(),setLibraryPage:vi.fn()},dialogs:{},navigation:{current:()=>mocks.session.record,version:()=>mocks.selection.current,cancelSelection:()=>{++mocks.selection.current;},select:mocks.select,clear:(...args:any[])=>{mocks.clear(...args);update(value=>value+1);}}};
+  return {editor:{record:mocks.session.record,dirty:false},library:{setStatus:vi.fn(),setLibraryPage:vi.fn()},dialogs:{},navigation:{current:()=>mocks.session.record,version:()=>mocks.selection.current,cancelSelection:()=>{++mocks.selection.current;},select:mocks.select,finishPublication:()=>{mocks.clear();update(value=>value+1);return true;},clear:(...args:any[])=>{mocks.clear(...args);update(value=>value+1);}}};
 } }));
 vi.mock('../apps/admin/src/usePublication.ts', () => ({ usePublication: () => mocks.publication }));
 vi.mock('../apps/admin/src/useSettingsApplication.ts', () => ({ useSettingsApplication: () => mocks.settings }));
@@ -27,7 +27,7 @@ vi.mock('../apps/admin/src/MediaManager.tsx', () => ({ default: () => <p>媒体�
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
 const state = { settings: { value: { name: '站点', logo: '' } }, types: [], fieldWidgets: {} };
 beforeEach(() => {
-  adminQueries.invalidate(true); mocks.api.mockReset(); mocks.flush.mockReset().mockResolvedValue(undefined);
+  adminQueries.invalidate(true); mocks.api.mockReset(); mocks.flush.mockReset().mockResolvedValue(undefined);mocks.prepare.mockReset().mockResolvedValue(undefined);mocks.selection.current=0;
   mocks.publication = {};
   mocks.session.record = null;
   mocks.clear.mockReset().mockImplementation(()=>{
@@ -88,11 +88,28 @@ it('returns to the content list after publication and shows success after the vi
   window.history.replaceState(null,'','/admin/?entry=one');await render();
   expect(host.textContent).toContain('编辑文章');
   let finish!:()=>void;
-  mocks.flush.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
+  mocks.prepare.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
   let completion!:Promise<void>;
-  await act(async()=>{completion=mocks.onPublished!();});
+  await act(async()=>{completion=mocks.onPublished!({entries:[{id:"one",revision:1}],options:{}});});
   expect(mocks.clear).not.toHaveBeenCalled();expect(host.querySelector('.success-toast')).toBeNull();
   await act(async()=>{finish();await completion;});
   expect(host.textContent).toContain('文章列表');expect(host.textContent).not.toContain('编辑文章');expect(location.search).toBe('');
   expect(host.querySelector('.success-toast')?.textContent).toBe('已发布');
+});
+
+it.each(['other','reopened'])('keeps a late publication callback from closing the %s editor',async mode=>{
+ mocks.api.mockResolvedValue(state);mocks.session.record={id:'one',value:{kind:'content'}};await render();
+ const completed=mocks.onPublished!;
+ if(mode==='other')mocks.session.record={id:'two',value:{kind:'content'}};
+ else ++mocks.selection.current;
+ await render();await act(async()=>completed({entries:[{id:'one',revision:1}],options:{}}));
+ expect(mocks.clear).not.toHaveBeenCalled();expect(host.textContent).toContain('编辑文章');
+});
+
+it('keeps the media panel open when an earlier article finishes publishing',async()=>{
+ mocks.api.mockResolvedValue(state);mocks.session.record={id:'one',value:{kind:'content'}};await render();const completed=mocks.onPublished!;
+ await act(async()=>{window.history.replaceState(null,'','/admin/?panel=media');window.dispatchEvent(new PopStateEvent('popstate'));await new Promise(resolve=>setTimeout(resolve,10));});
+ mocks.clear.mockClear();
+ await act(async()=>completed({entries:[{id:'one',revision:1}],options:{}}));
+ expect(mocks.clear).not.toHaveBeenCalled();expect(location.search).toContain('panel=media');expect(host.textContent).toContain('媒体列表');
 });

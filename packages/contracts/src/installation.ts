@@ -2,10 +2,17 @@ import * as z from 'zod';
 export const featureIds = ['content','media','analytics','engagement'] as const;
 export type FeatureId = typeof featureIds[number];
 export const allFeatures: FeatureId[] = [...featureIds];
+export const starterIds = ['blog','company','portfolio','documentation','resource','blank','demo'] as const;
+export type StarterId = typeof starterIds[number];
+export const starterSchema = z.enum(starterIds);
+export const builtInThemeSchema = z.enum(['weava','newsletter','library']);
+export function starterFeatures(template: StarterId): FeatureId[] {
+  return template === 'blank' ? [] : template === 'blog' || template === 'demo' ? [...allFeatures] : ['content','media','analytics'];
+}
 export const siteDescriptorSchema = z.object({
   version:z.literal(2),id:z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
   port:z.number().int().min(1024).max(65535),features:z.array(z.enum(featureIds)),
-  template:z.enum(['blog','company','portfolio','documentation','resource','blank','demo']).default('blank'),
+  template:starterSchema.default('blank'),
   environment:z.record(z.string(),z.string()).optional(),
   upgrade:z.object({dynamicRedirects:z.array(z.object({path:z.string().regex(/^\/(?!\/)[^?#\\]*$/),status:z.union([z.literal(302),z.literal(307)]).default(302),contentType:z.string().min(1)})).default([])}).optional(),
 });

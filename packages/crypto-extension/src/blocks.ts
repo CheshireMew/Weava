@@ -1,3 +1,4 @@
+import { repairSemantics } from './semantics.ts';
 import { load } from 'cheerio';
 import { feedbackTarget } from './feedback.ts';
 import { CRYPTO_VERSION } from './version.ts';
@@ -15,8 +16,16 @@ export function cryptoBlocks(state: CryptoState) {
         if (!existsSync(file)) return '<p>股票目录尚未配置。</p>';
         const $ = load(readFileSync(file, 'utf8'), null, false),
           data = stockPublic(state, release);
-        $('#eq-count,#eq-list').attr('data-weava-live', '');
-        $('#eq-count').text('共 ' + (data.items?.length ?? 0) + ' 个标的');
+        $('#eq-count,#eq-list,[data-eq-stat]').attr('data-weava-live', '');
+        const items = data.items ?? [], number = (value: number) => value.toLocaleString('zh-CN');
+        const stats = {
+          all: items.length,
+          spot: items.filter((item: any) => item.trading_types?.includes('spot')).length,
+          perpetual: items.filter((item: any) => item.trading_types?.includes('perpetual')).length,
+          shared: items.filter((item: any) => item.platforms?.length > 1).length,
+        };
+        for (const [key, value] of Object.entries(stats)) $(`[data-eq-stat="${key}"]`).text(number(value));
+        $('#eq-count').text('共 ' + number(items.length) + ' 个标的');
         $('#eq-list').html(
           (data.items ?? [])
             .slice(0, 50)
@@ -63,9 +72,9 @@ export function cryptoBlocks(state: CryptoState) {
             return (
               '<section class="referral" data-provider="' +
               escape(id) +
-              '"><h3>' +
+              '"><h2>' +
               escape(display.title || item.name || providerLabels[id] || id) +
-              '</h3>' +
+              '</h2>' +
               (display.description ?? [])
                 .map((text: string) => '<p>' + escape(text) + '</p>')
                 .join('') +
@@ -129,9 +138,9 @@ export function cryptoBlocks(state: CryptoState) {
               escape(feed.platform) +
               '" id="' +
               escape(feed.id) +
-              '"><div class="announcement-feed-heading"><h3>' +
+              '"><div class="announcement-feed-heading"><h2>' +
               escape(feed.name || feed.id) +
-              '</h3><a class="announcement-source" href="' +
+              '</h2><a class="announcement-source" href="' +
               escape(normalize(feed.url, configFor(release))) +
               '" rel="sponsored noopener" target="_blank">官网 ↗</a></div><p class="announcement-updated" data-feed-status data-weava-live>' +
               escape(feed.updatedAt || '尚未更新') +
@@ -156,9 +165,26 @@ export function cryptoBlocks(state: CryptoState) {
           .join('') +
         '</div></div></section><script src="/announcements.js" defer></script>',
     },
-    transformHtml(html: string, release: any) {
+    transformHtml(html: string, release: any, url?: URL) {
       const $ = load(html),
         config = configFor(release);
+      // Only the site's authored homepage treatment remains outside the shared theme.
+      if ($('body.library-theme').length && existsSync(join(state.root, 'public/library.css'))) {
+        $('head').append('<link rel="stylesheet" href="/site-assets/library.css?v=' + CRYPTO_VERSION + '">');
+        if (url?.pathname === '/') {
+          $('body').attr('data-crypto-home', '');
+          $('.hero-art').attr('loading', 'eager');
+        }
+      }
+      if ($('body.library-theme').length) {
+        const entries = new Map<string,any>(release.entries.map((entry:any)=>[entry.path,entry]));
+        $('.card-visual > img[src^="/default-covers/"],.cards > .card > img[src^="/default-covers/"]').each((_i,image)=>{
+          const cover=$(image),link=cover.parent(),entry=entries.get(link.attr('href')??'');
+          if(entry?.cover||entry?.html?.includes(cover.attr('src')!))return;
+          if(link.hasClass('card-visual')){link.parent().attr('data-crypto-text-card','');link.remove();}
+          else cover.remove();
+        });
+      }
       $('a[href^="http"]').each((_i, el) => {
         const a = $(el);
         a.attr('href', normalize(a.attr('href')!, config));
@@ -184,6 +210,7 @@ export function cryptoBlocks(state: CryptoState) {
           }
         } catch {}
       });
+      repairSemantics($);
       return $.html();
     },
   };

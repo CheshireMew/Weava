@@ -69,7 +69,7 @@ export function contentViewModels({
     state: { terms: catalog.terms, entries: catalog.entries, types: catalog.types, authors: state?.authors },
     refresh,
     schedule,
-    moreActions: { record, withdraw: commands.withdraw },
+    moreActions: { record, withdraw: commands.withdraw, exportContent: commands.exportContent, setError },
   };
   const editorView: EntryEditorModel = {
     record,
@@ -211,6 +211,7 @@ export function contentViewModels({
       select: editor.select,
       adopt: editor.adopt,
       clear: editor.clear,
+      finishPublication: commands.finishPublication,
     },
   };
 }

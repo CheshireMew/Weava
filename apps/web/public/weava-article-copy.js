@@ -4,7 +4,7 @@
 
   const formatting = 'p,h1,h2,h3,h4,h5,h6,blockquote,ol,ul,li,dl,dt,dd,table,thead,tbody,tfoot,tr,td,th,figure,figcaption,pre,code,a,b,strong,i,em,u,s,strike,del,ins,mark,small,sub,sup,span';
   const block = 'address,article,aside,blockquote,details,div,dl,figure,footer,h1,h2,h3,h4,h5,h6,header,hr,main,ol,p,pre,section,table,ul';
-  const hideFromClipboard = '[hidden],[data-article-actions],.nl-article-edit,.weava-advertisement,[data-copy-code],script,style';
+  const hideFromClipboard = '[hidden],[data-article-actions],[data-weava-edit-entry],.nl-article-edit,.weava-advertisement,[data-copy-code],script,style';
 
   const absolute = (element, attribute) => {
     const value = element.getAttribute(attribute);
@@ -29,6 +29,12 @@
   function copyHtml(range) {
     const output = document.createElement('div');
     output.append(range.cloneContents());
+    const originals = [...article.querySelectorAll('img')].filter(image => range.intersectsNode(image));
+    output.querySelectorAll('img').forEach((image, index) => {
+      const source = originals[index];
+      const original = source?.closest('[data-zoom]')?.dataset.zoom || source?.dataset.weavaOriginal;
+      if (original) image.dataset.weavaOriginal = original;
+    });
     const common = range.commonAncestorContainer;
     const start = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
     for (let ancestor = start; ancestor !== article; ancestor = ancestor.parentElement) {
@@ -38,7 +44,13 @@
       output.append(wrapper);
     }
 
+    const removedControls = !!output.querySelector(hideFromClipboard);
     output.querySelectorAll(hideFromClipboard).forEach(node => node.remove());
+    output.querySelectorAll('[data-weava-zoom],[data-zoom],.lightbox-trigger').forEach(node => {
+      const image = node.querySelector('img');
+      if (image && node.dataset.zoom) image.dataset.weavaOriginal = node.dataset.zoom;
+      node.replaceWith(...node.childNodes);
+    });
     output.querySelectorAll('[class]').forEach(node => node.removeAttribute('class'));
     for (const wrapper of output.querySelectorAll('article,div,section,header,footer,main')) {
       if (wrapper.childNodes.length && [...wrapper.childNodes].every(node =>
@@ -50,12 +62,21 @@
       wrapUrl(link);
     }
     for (const img of output.querySelectorAll('img')) {
+      if (img.dataset.weavaOriginal) img.setAttribute('src', img.dataset.weavaOriginal);
       absolute(img, 'src');
-      for (const attribute of ['srcset', 'sizes', 'loading', 'decoding', 'width', 'height']) img.removeAttribute(attribute);
+      for (const attribute of ['srcset', 'sizes', 'loading', 'decoding', 'width', 'height', 'data-weava-original']) img.removeAttribute(attribute);
       img.style.maxWidth = '100%';
       img.style.height = 'auto';
     }
-    return output.innerHTML;
+    let plain;
+    if (removedControls) {
+      const text = output.cloneNode(true);
+      text.querySelectorAll('br').forEach(node => node.replaceWith('\n'));
+      text.querySelectorAll('td,th').forEach(node => node.append('\t'));
+      text.querySelectorAll(block).forEach(node => { node.prepend('\n'); node.append('\n'); });
+      plain = text.textContent.replace(/[\t ]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+    return { html: output.innerHTML, plain };
   }
 
   document.addEventListener('copy', event => {
@@ -68,9 +89,9 @@
     const element = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
     if (element.closest('pre')) return;
 
-    let html;
-    try { html = copyHtml(range); } catch { return; }
-    const plain = selection.toString();
+    let result;
+    try { result = copyHtml(range); } catch { return; }
+    const {html} = result, plain = result.plain ?? selection.toString();
     if (!plain.trim() && !/<img\b|<hr\b/i.test(html)) return;
     event.clipboardData.setData('text/plain', plain);
     event.clipboardData.setData('text/html', html);

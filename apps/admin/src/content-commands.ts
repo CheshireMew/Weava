@@ -1,6 +1,8 @@
 import { api,waitJob } from './api.ts';
 import {zonedDateTime} from '@weava/contracts';
 import { drafts } from './draft-repository.ts';
+import type { ApiOutput } from '@weava/contracts/api';
+import { downloadEntry } from './content-download.ts';
 import type { useEntryEditor } from './useEntryEditor.ts';
 import type { useContentLibrary } from './useContentLibrary.ts';
 
@@ -37,6 +39,25 @@ export function contentCommands({ editor, library, refresh, notify,onError=notif
     if (row && !row.revision) throw new Error('请先填写标题或正文。');
     if (row && current()?.id === row.id)
       editor.setPreview('/__preview/' + encodeURIComponent(row.id) + '?revision=' + row.revision);
+  }
+  async function exportContent() {
+    const row = await persist();
+    if (!row) return;
+    if (!row.revision) throw new Error('请先填写标题或正文。');
+    downloadEntry(row.value);
+  }
+  function finishPublication(review: ApiOutput<'publication'>) {
+    const row = current();
+    if (!row) return false;
+    const item = review.entries.find(item => item.id === row.id);
+    if (!item) return false;
+    const revision = item.revision ?? review.options.revisions?.[row.id];
+    if (revision === undefined || row.revision !== revision || session.dirty || session.saving) {
+      notify('已发布所确认的版本，后续修改仍保留在编辑器中。');
+      return false;
+    }
+    editor.clear();
+    return true;
   }
   async function openLocalDrafts() {
     const row = current();
@@ -140,6 +161,8 @@ export function contentCommands({ editor, library, refresh, notify,onError=notif
     check,
     openHistory,
     openPreview,
+    exportContent,
+    finishPublication,
     openLocalDrafts,
     compare,
     restoreHistory,

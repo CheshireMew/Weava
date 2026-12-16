@@ -6,18 +6,19 @@ import { notesPath, notesTimeline } from './notes.ts';
 import { newsletterCatalog } from './newsletter.ts';
 import { wordpressArchivePage } from './wordpress-archives.ts';
 import {publishedHasBlocks} from './release-reader.ts';
+import { paginatedCollection, archiveCollection, implicitArchive } from './collection-pages.ts';
 
 /** The same visible lists define both HTTP bounds and canonical query parameters. */
 export function publicPagination(entry: Entry | undefined, release: Release) {
   const lists: { key: string; block?: Block; mode?: 'notes' | 'newsletter' }[] = [];
   if (!entry) return lists;
   const template = layoutFor(entry, release), visited = new Set<string>();
-  const notes = release.settings.theme !== 'library' && entry.kind === 'page' && entry.path === notesPath(release);
-  const newsletter = release.settings.theme === 'newsletter' && template.id === 'newsletter-archive';
-  if (notes || newsletter) lists.push({ key: 'page', mode: notes ? 'notes' : 'newsletter' });
+  const notes = entry.kind === 'page' && entry.path === notesPath(release);
+  const newsletter = release.settings.theme === 'newsletter' && template.id === 'newsletter-archive' && !entry.blocks.some(block=>block.type==='collection');
+  if (notes || newsletter) lists.push({ key: 'page', mode: notes ? 'notes' : 'newsletter', ...(newsletter&&implicitArchive(entry,release)?{block:archiveCollection(release)}:{}) });
   const visit = (blocks: Block[]) => {
     for (const block of blocks) {
-      const collection = block.type === 'collection' && release.settings.theme === 'library' && block.props.presentation === 'catalog' && block.props.pagination !== false;
+      const collection = paginatedCollection(block);
       if (['cards', 'content-list'].includes(block.type) || collection)
         lists.push({ key: block.type === 'collection' ? 'page' : String(block.props.pageKey || 'page'), block });
       if (block.type === 'shared' && !visited.has(String(block.props.layoutId))) {

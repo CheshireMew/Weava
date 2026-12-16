@@ -3,6 +3,7 @@ import { escapeHtml as e } from '../../runtime-common/src/html.ts';
 import { articleOutline, renderDocument } from './documents.ts';
 import type { BlockRenderContext, BlockRenderer } from './render-context.ts';
 import { renderFields } from './render-fields.ts';
+import { bodyContainsCover } from './entry-cover.ts';
 function renderContentDetail(context: BlockRenderContext): string {
   const { p, release, entry, options, renderBody } = context;
 
@@ -20,7 +21,8 @@ function renderEntryHeading(context: BlockRenderContext): string {
       dateStyle: 'medium',
     }).format(new Date(entry.publishedAt))
     : '';
-  return `<header class="article-heading"><h1>${e(entry.title)}</h1>${entry.visibility === 'private' ? `<span>${e(t('私密'))}</span>` : ''}<div class="meta">${e(entry.author)}${date ? ' · ' + e(date) : ''}</div>${entry.cover && p.cover !== 'hide' ? `<img class="cover" src="${e(entry.cover)}" alt="">` : ''}</header>`;
+  const cover = entry.cover && p.cover !== 'hide' && (p.cover === 'show' || !bodyContainsCover(entry, release.settings.domain));
+  return `<header class="article-heading"><h1>${e(entry.title)}</h1>${entry.visibility === 'private' ? `<span>${e(t('私密'))}</span>` : ''}<div class="meta">${e(entry.author)}${date ? (entry.author ? ' · ' : '') + `<time datetime="${e(entry.publishedAt!)}">${e(date)}</time>` : ''}</div>${cover ? `<img class="cover" src="${e(entry.cover)}" alt="">` : ''}</header>`;
 
 }
 function renderEntryBody(context: BlockRenderContext): string {

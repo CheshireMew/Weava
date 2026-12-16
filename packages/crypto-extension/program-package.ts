@@ -17,6 +17,7 @@ export function cryptoProgramPackage(program:string):ExtensionPackage{
   {source:'runtime/crypto-extension.mjs',target:'extensions/index.mjs'},
   {source:base+'/browser.js',target:'extensions/templates/crypto-business.js'},
   {source:base+'/announcements.js',target:'extensions/templates/announcements.js'},
+  {source:base+'/equities.css',target:'extensions/templates/equities.css'},
   {content:"export { default } from './crypto-src/index.ts';\n",target:'extensions/index.ts'},
  ]};
 }

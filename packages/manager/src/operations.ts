@@ -7,7 +7,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {DatabaseSync} from 'node:sqlite';
 import { mutableFiles, workspaceFiles as files, snapshotMutableFiles, copyPreflightResources } from './workspace-files.ts';
 import {atomic,json,hash,inspect,descriptor,loadInstallation,updateInstallation,programFor,canonical,inside,noDirectoryLink,type Program} from './state.ts';
-import {allFeatures,siteDescriptorSchema,deploymentSchema,validateFeatures,type FeatureId} from '../../contracts/src/installation.ts';
+import {allFeatures,siteDescriptorSchema,deploymentSchema,validateFeatures,starterFeatures,starterSchema,builtInThemeSchema,type FeatureId} from '../../contracts/src/installation.ts';
 import {assertSpace,authoredFingerprint,recoverFiles} from './recovery.ts';
 import {repairSiteBuildLink} from './relink.ts';
 import {siteStamp} from './public-inventory.ts';
@@ -31,13 +31,14 @@ export function run(program:Program,node:string,entry:string,args:string[],env:R
 }
 export function selection(installationRoot:string,p:Program,siteBuildId?:string,siteBuildHash?:string,previous?:string){const prior=previous&&existsSync(join(previous,'program.json'))?json(join(previous,'program.json')):null;const assetProgramIds=prior?.version===2?[...new Set([prior.programId,...(prior.assetProgramIds??[])])].filter(id=>id!==p.manifest.id):undefined;return deploymentSchema.parse({version:2,programId:p.manifest.id,manifestHash:p.manifestHash,siteBuildId,siteBuildHash,installationRoot,assetProgramIds,selectedAt:new Date().toISOString()});}
 export async function createSite(home:string,id:string,options:{path?:string;port:number;template:string;theme?:string;program?:string;domain?:string}){
+  const template=starterSchema.parse(options.template),theme=builtInThemeSchema.parse(options.theme??'weava');
   const install=loadInstallation(home),p=programFor(install,options.program),root=resolve(options.path??join(install.sitesRoot,id));
   if(install.sites[id]||existsSync(join(root,'site.json'))||existsSync(join(root,'weava.sqlite')))throw new Error('网站已经存在，不能使用模板覆盖。');
   noDirectoryLink(dirname(root));
-  const value=siteDescriptorSchema.parse({version:2,id,port:options.port,features:options.template==='blank'?[]:['content','media','analytics',...(options.template==='blog'||options.template==='demo'?['engagement']:[])],template:options.template});
+  const value=siteDescriptorSchema.parse({version:2,id,port:options.port,features:starterFeatures(template),template});
   if(Object.values(install.sites).some(r=>canonical(r.root)===canonical(root)))throw new Error('目录已属于其他网站。');
   mkdirSync(root,{recursive:true});atomic(join(root,'site.json'),value);atomic(join(root,'program.json'),selection(home,p));
-  await run(p,install.node,'site-maintenance.mjs',['init',root,options.theme??'weava',options.domain??'http://127.0.0.1:'+value.port]);
+  await run(p,install.node,'site-maintenance.mjs',['init',root,theme,options.domain??'http://127.0.0.1:'+value.port]);
   if(options.template==='blank'){
     const custom=join(root,'custom');mkdirSync(join(custom,'src/pages'),{recursive:true});
     writeFileSync(join(custom,'src/pages/index.astro'),'---\nimport {getWebsite} from "@weava/site";\nconst website=getWebsite();\n---\n<html lang="zh-CN"><meta charset="utf-8"><title>{website.settings.name}</title><main><h1>{website.settings.name}</h1></main></html>\n');

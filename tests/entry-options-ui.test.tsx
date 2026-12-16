@@ -21,18 +21,25 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 it('offers withdrawal only for published content and has no fourth archive state',async()=>{
-  const current=model(),withdraw=vi.fn();
-  await act(async()=>root.render(<EntryMoreActions model={{record:current.record,withdraw}}/>));
+  const current=model(),withdraw=vi.fn(async()=>{});
+  await act(async()=>root.render(<EntryMoreActions model={{record:current.record,withdraw,exportContent:vi.fn(),setError:vi.fn()}}/>));
   expect(host.textContent).not.toContain('撤下为草稿');expect(host.textContent).not.toContain('归档');
   current.record.value.status='published';
-  await act(async()=>root.render(<EntryMoreActions model={{record:current.record,withdraw}}/>));
+  await act(async()=>root.render(<EntryMoreActions model={{record:current.record,withdraw,exportContent:vi.fn(),setError:vi.fn()}}/>));
   await click('撤下为草稿');expect(withdraw).toHaveBeenCalledWith();
   current.record.value.status='draft';current.record.published=true;
-  await act(async()=>root.render(<EntryMoreActions model={{record:current.record,withdraw}}/>));
+  await act(async()=>root.render(<EntryMoreActions model={{record:current.record,withdraw,exportContent:vi.fn(),setError:vi.fn()}}/>));
   expect(host.textContent).toContain('撤下为草稿');
   current.record.value.status='published';current.record.published=false;
-  await act(async()=>root.render(<EntryMoreActions model={{record:current.record,withdraw}}/>));
+  await act(async()=>root.render(<EntryMoreActions model={{record:current.record,withdraw,exportContent:vi.fn(),setError:vi.fn()}}/>));
   expect(host.textContent).not.toContain('撤下为草稿');
+});
+
+it('reports export and withdrawal failures through the common editor feedback',async()=>{
+ const current=model(),setError=vi.fn();current.record.published=true;
+ await act(async()=>root.render(<EntryMoreActions model={{record:current.record,setError,exportContent:vi.fn(async()=>{throw new Error('导出前保存失败');}),withdraw:vi.fn(async()=>{throw new Error('撤下失败');})}}/>));
+ await click('导出内容');expect(setError).toHaveBeenCalledWith('导出前保存失败');
+ await click('撤下为草稿');expect(setError).toHaveBeenCalledWith('撤下失败');
 });
 function model() {
   const record = { id: 'article', revision: 7, value: entrySchema.parse({ id: 'article', kind: 'content', path: '/article/', title: '已有文章', author: '作者', indexable: false, termIds: { categories: [], tags: ['tag-1'] }, tags: ['旧标签'] }) };
@@ -42,7 +49,7 @@ function model() {
   } as any;
   const commands=contentCommands({editor:current,library:{} as any,refresh:current.refresh,notify:current.notify});
   current.schedule={record,busy:false,get scheduleDueAt(){return current.scheduleDueAt;},setScheduleDueAt:current.setScheduleDueAt,items:current.state.schedules,setError:current.setError,create:commands.schedule,cancel:(id:string,revision:number)=>commands.changeSchedule('cancel',id,revision),retry:(id:string,revision:number)=>commands.changeSchedule('retry',id,revision)};
-  current.moreActions={record,withdraw:commands.withdraw};
+  current.moreActions={record,withdraw:commands.withdraw,exportContent:commands.exportContent,setError:current.setError};
   return current;
 }
 async function click(label: string) {

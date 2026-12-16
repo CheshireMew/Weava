@@ -16,6 +16,8 @@ import { assertRequestTransport } from '@weava/core/http';
 import { localizeCodeControls } from '@weava/core/http';
 import { applyReferralLinks } from '@weava/core/http';
 import { addOwnerNavigation } from '@weava/core/http';
+import { enhancePublicHtml } from '@weava/core/http';
+import { isNote } from '@weava/core/content';
 import { PublicResponseCache, conditionalPublicResponse } from '@weava/core/http';
 import { digest } from '../../../packages/runtime-common/src/identity.ts';
 import { advertiseCurrentSitemap } from './public-documents.ts';
@@ -94,11 +96,20 @@ export const onRequest = defineMiddleware(async (context, next) => {
           release.settings.language,
         );
       }
+      const t = textFor(release?.settings.language ?? site.settings().value.language);
+      const entry = context.locals.weavaEntry ?? release?.entries.find(item => item.path === decodeURI(context.url.pathname));
       html = addOwnerNavigation(html, {
         owner: site.authenticate(context.cookies.get('weava-session')?.value ?? '') &&
           !(context.url.pathname.startsWith('/__preview/') && context.url.searchParams.get('embedded') === '1'),
         adminPath: site.auth.adminPath(),
-        label: textFor(release?.settings.language ?? site.settings().value.language)('后台'),
+        label: t('后台'),
+        entry: response.status === 200 && entry && !entry.id.startsWith('layout:')
+          ? { id: entry.id, label: t('编辑'), panel: release && isNote(entry, release) ? 'notes' : undefined } : undefined,
+      });
+      html = enhancePublicHtml(html, {
+        language: release?.settings.language ?? site.settings().value.language,
+        preview: context.url.pathname.startsWith('/__preview/'),
+        embedded: context.url.pathname.startsWith('/__preview/') && context.url.searchParams.get('embedded') === '1',
       });
       const headers = new Headers(response.headers);
       headers.delete('Content-Length');

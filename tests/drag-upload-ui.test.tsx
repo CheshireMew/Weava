@@ -54,6 +54,19 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); delete (document as any).caretRangeFromPoint; vi.restoreAllMocks(); });
 
+it('saves media metadata typed during an earlier save before switching the selected file',async()=>{
+ let editor!:MediaEditor;function View(){editor=useMediaEditor(vi.fn(),vi.fn());return null;}
+ await act(async()=>root.render(<EditSessionsProvider><View/></EditSessionsProvider>));
+ const first=row(file('first.png')),second=row(file('second.png'));await act(async()=>editor.choose(first));
+ await act(async()=>editor.setSelected({...first,value:{...first.value,alt:'先输入'}}));
+ const saving=pending<any>();let writes=0;
+ vi.mocked(api).mockImplementation(async(_path:any,body:any):Promise<any>=>++writes===1?saving.promise:{...first,revision:3,value:{...first.value,...body.value}});
+ let switching!:Promise<void>;await act(async()=>{switching=editor.choose(second);});
+ await act(async()=>editor.setSelected(current=>({...current!,value:{...current!.value,caption:'保存期间继续输入'}})));
+ await act(async()=>{saving.resolve({...first,revision:2,value:{...first.value,alt:'先输入'}});await switching;});
+ expect(vi.mocked(api).mock.calls.filter(([path])=>path==='media/info').at(-1)?.[1]).toMatchObject({value:{caption:'保存期间继续输入'}});expect(editor.selected?.id).toBe(second.id);
+});
+
 it.each(['pictures',null])('preserves a pending media group choice (%s) when a duplicate upload returns',async groupId=>{
   let editor!:MediaEditor;
   const source={...row(file()),value:{...row(file()).value,groupId:'original',alt:'original'}};

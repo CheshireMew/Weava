@@ -1,5 +1,12 @@
 /** Only framework-owned labels are translated; authored content is never rewritten. */
 const labels:Record<string,[string,string,string?]>={
+  '网络连接失败，请检查网络后重试。':['Could not connect. Check your connection and try again.','接続できません。ネットワークを確認して再試行してください。','網路連線失敗，請檢查網路後重試。'],
+  '服务器返回异常，请稍后重试。':['The server returned an invalid response. Please try again later.','サーバーの応答が正しくありません。後でもう一度お試しください。','伺服器回應異常，請稍後重試。'],
+  '展开子导航：{name}':['Expand submenu: {name}','サブメニューを開く：{name}','展開子導覽：{name}'],
+  '收起子导航：{name}':['Collapse submenu: {name}','サブメニューを閉じる：{name}','收合子導覽：{name}'],
+  '复制失败，请手动选择内容复制。':['Could not copy. Select the content and copy it manually.','コピーできません。内容を選択してコピーしてください。','複製失敗，請手動選取內容複製。'],
+  '图片暂时无法加载，请稍后重试。':['The image could not be loaded. Please try again.','画像を読み込めません。もう一度お試しください。','圖片暫時無法載入，請稍後重試。'],
+  '原始大小':['Original size','元のサイズ','原始大小'],'适应窗口':['Fit to window','ウィンドウに合わせる','符合視窗'],'关闭大图':['Close image','画像を閉じる','關閉大圖'],
   '请求超时，请稍后重试。':['The request timed out. Please try again.','リクエストがタイムアウトしました。もう一度お試しください。','請求逾時，請稍後重試。'],
   '关于作者':['About the author','著者について','關於作者'],
   '第 {page} 页':['Page {page}','{page} ページ','第 {page} 頁'],

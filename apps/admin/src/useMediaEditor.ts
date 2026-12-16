@@ -4,6 +4,7 @@ import { useManagedRecord, usePendingEditWork } from './EditSessions.tsx';
 import type { MediaRecord } from './media-models.ts';
 export function useMediaEditor(refresh: () => void, onError: (message: string) => void) {
   const pending = useRef<Promise<void> | null>(null);
+  const selection = useRef(0);
   usePendingEditWork(() => pending.current);
   const managed = useManagedRecord<MediaRecord>(
     null,
@@ -39,9 +40,14 @@ export function useMediaEditor(refresh: () => void, onError: (message: string) =
     return row;
   }
   const choose = async (row: MediaRecord | null) => {
+    const request = ++selection.current;
     try {
-      await pending.current;
-      await flush();
+      for (;;) {
+        await pending.current;
+        await flush();
+        if (request !== selection.current) return;
+        if (!managed.session.dirty && !managed.session.saving && !pending.current) break;
+      }
       // The list may still contain the revision from before this editor's save.
       if (row && row.id === managed.session.record?.id && row.revision <= managed.session.record.revision) return;
       managed.session.adopt(row);
@@ -50,6 +56,7 @@ export function useMediaEditor(refresh: () => void, onError: (message: string) =
     }
   };
   const accept = (row: MediaRecord) => {
+    ++selection.current;
     managed.session.adopt(row);
     refresh();
   };

@@ -1,6 +1,5 @@
 (() => {
-  const messages=JSON.parse(document.getElementById('weava-i18n')?.textContent||'{}');
-  const t=(text,values={})=>(messages[text]||text).replace(/\{(\w+)\}/g,(match,key)=>values[key]===undefined?match:String(values[key]));
+  const {t, notify, copyText, errorMessage} = window.WeavaUI;
 
   const track = (name) => document.dispatchEvent(new CustomEvent('weava:analytics', { detail: { name } }));
   const toc = document.querySelector('[data-toc]');
@@ -49,19 +48,9 @@
     document.querySelectorAll('[data-recommend-sort]').forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
     document.querySelectorAll('[data-recommend-list]').forEach((list) => { list.hidden = list.dataset.recommendList !== button.dataset.recommendSort; });
   }));
-  let toastTimer;
-  const notify = (text) => {
-    let toast = document.querySelector('.nl-article-toast');
-    if (!toast) { toast = document.createElement('div'); toast.className = 'nl-article-toast'; toast.setAttribute('role', 'status'); document.body.append(toast); }
-    toast.textContent = text; toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, 2800);
-  };
   const canonical = document.body.dataset.canonical || location.href;
   const copyLink = async () => {
-    try { await navigator.clipboard.writeText(canonical); }
-    catch {
-      const input = document.createElement('textarea'); input.value = canonical; input.style.position = 'fixed'; input.style.opacity = '0'; document.body.append(input); input.select();
-      const copied = document.execCommand('copy'); input.remove(); if (!copied) throw new Error(t('复制失败，请从地址栏复制链接。'));
-    }
+    await copyText(canonical);
     notify(t('链接已复制')); track('article:copy');
   };
   document.querySelectorAll('[data-article-action]').forEach((button) => button.addEventListener('click', async () => {
@@ -105,7 +94,8 @@
         return result;
       })();
       return await Promise.race([request, timeout]);
-    } finally { clearTimeout(timer); }
+    } catch (error) { throw new Error(errorMessage(error)); }
+    finally { clearTimeout(timer); }
   }
   const updateCounts = (data) => {
     if (typeof data.liked === 'boolean') liked = data.liked;

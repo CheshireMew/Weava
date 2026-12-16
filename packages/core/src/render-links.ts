@@ -1,4 +1,5 @@
-import { safeContentUrl, WeavaError, type Release } from '@weava/contracts';
+import { safeContentUrl, textFor, WeavaError, type Release } from '@weava/contracts';
+import { randomUUID } from 'node:crypto';
 import { load } from 'cheerio';
 import { escapeHtml as e } from '../../runtime-common/src/html.ts';
 import { releaseIndex } from './release-index.ts';
@@ -23,12 +24,28 @@ export function renderNavigation(
   path?: string,
   release?: Release,
 ): string {
-  for (const item of items) if (!safeContentUrl(item.url)) throw new WeavaError('导航网址无效。');
-  const html = items
-    .map(
-      (item) =>
-        `<div class="nav-branch"><a href="${e(item.url)}"${path === item.url ? ' aria-current="page"' : ''}>${e(item.label)}</a>${item.children?.length ? `<div class="nav-children">${renderNavigation(item.children, path)}</div>` : ''}</div>`,
-    )
-    .join('');
-  return release ? resolveContentLinks(html, release) : html;
+  const t = textFor(release?.settings.language ?? 'zh-CN');
+  const render = (items: import('@weava/contracts').Navigation[]): string => items.map(item => {
+    if (!safeContentUrl(item.url)) throw new WeavaError('导航网址无效。');
+    const id = item.children?.length ? 'weava-nav-' + randomUUID() : '';
+    return `<div class="nav-branch"${id ? ' data-weava-nav-branch' : ''}><a href="${e(item.url)}"${path === item.url ? ' aria-current="page"' : ''}>${e(item.label)}</a>${id ? `<button type="button" data-weava-nav-toggle data-weava-nav-label="${e(item.label)}" aria-controls="${id}" aria-expanded="false" aria-label="${e(t('展开子导航：{name}', {name:item.label}))}"><span aria-hidden="true">⌄</span></button><div class="nav-children" data-weava-submenu id="${id}" hidden>${render(item.children!)}</div>` : ''}</div>`;
+  }).join('');
+  const html = render(items);
+  const $ = load(release ? resolveContentLinks(html, release) : html, null, false);
+  if (!path) return $.html();
+  const base = release?.settings.domain || 'https://weava.invalid';
+  const current = new URL(path, base), candidates: {node: any; path: string}[] = [];
+  $('a[href]').each((_i, node) => {
+    const link = $(node); link.removeAttr('aria-current');
+    const target = new URL(link.attr('href')!, base);
+    if (target.origin !== current.origin) return;
+    if (target.pathname === current.pathname) link.attr('aria-current', 'page');
+    else if (target.pathname !== '/' && current.pathname.startsWith(target.pathname.replace(/\/$/, '') + '/'))
+      candidates.push({node, path:target.pathname});
+  });
+  if (!$('a[aria-current="page"]').length && candidates.length) {
+    const closest = Math.max(...candidates.map(item => item.path.length));
+    for (const candidate of candidates) if (candidate.path.length === closest) $(candidate.node).attr('aria-current', 'location');
+  }
+  return $.html();
 }

@@ -1,7 +1,7 @@
 import {Site} from './site.ts';
 import {entrySchema,type Block} from '@weava/contracts';
 import {uuid} from '../../runtime-common/src/identity.ts';
-export function seedDemo(site: Site) {
+export function seedDemo(site: Site, theme = site.settings().value.theme) {
   if (site.store.list('entry').length) return;
   const types = [
     ['post', '文章', '/blog/'],
@@ -157,5 +157,8 @@ export function seedDemo(site: Site) {
       }),
       null,
     );
+  if (site.settings().value.theme !== theme) {
+    const settings = site.settings();site.saveSettings({...settings.value,theme},settings.revision);
+  }
   site.publish({ label: '通用示例初次发布' });
 }

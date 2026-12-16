@@ -20,7 +20,7 @@ it.each(['en','ja','zh-TW'])('uses the same dictionary for code controls and dyn
   window.document.body.innerHTML='<script id="weava-i18n" type="application/json">'+JSON.stringify(siteDictionary(language))+'</script><div class="code-block"><button data-copy-code>复制代码</button><pre data-code-source="'+encodeURIComponent('中文代码')+'"></pre></div><div data-comment-list></div><select data-comment-sort></select><button data-load-comments></button><p data-empty-comments></p><form data-comment-form><input name="author"><textarea name="body"></textarea><input name="parentId"><div data-reply-target hidden><span></span><button type="button" data-cancel-reply></button></div><div data-captcha-row hidden><img data-captcha-image><input name="captcha"><button type="button" data-refresh-captcha></button></div><button type="submit"></button><p data-comment-message></p></form>';
   window.document.body.dataset.articleId='article';
   window.fetch=(async()=>new window.Response(JSON.stringify({items:[{id:'comment',author:'中文读者',body:'中文留言',createdAt:'2026-11-01T00:00:00Z',likes:0}],hasMore:false,likes:0,comments:1,liked:false}),{status:200})) as any;
-  window.eval(readFileSync('apps/web/public/weava-code.js','utf8'));window.eval(readFileSync('apps/web/public/weava-article.js','utf8'));
+  window.eval(readFileSync('apps/web/public/weava-ui.js','utf8'));window.eval(readFileSync('apps/web/public/weava-code.js','utf8'));window.eval(readFileSync('apps/web/public/weava-article.js','utf8'));
   await new Promise(resolve=>setTimeout(resolve,10));
   expect(window.document.querySelector('[data-copy-code]')?.textContent).toBe(siteText(language,'复制代码'));
   expect(window.document.querySelector('[data-reply-id]')?.textContent).toBe(siteText(language,'回复'));

@@ -15,6 +15,8 @@ export function renderFields(
     const html = items
       .map((v: any) => {
         switch (d.type) {
+          case 'select':
+            return e(d.optionLabels?.[String(v)] ?? v);
           case 'reference': {
             const target = release.entries.find((entry) => entry.id === v);
             return target ? `<a href="${e(target.path)}">${e(target.title)}</a>` : '';

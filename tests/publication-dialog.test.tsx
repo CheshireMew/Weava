@@ -42,5 +42,5 @@ it('only leaves the editor after the accepted publication job completes',async()
  const onPublished=vi.fn(),model:any={publication:review(),setPublication:vi.fn(),busy:false,submit:vi.fn(async()=>({id:'queued-publication',status:'queued'}))};
  await act(async()=>root.render(<PublicationDialog model={model} error="" onPublished={onPublished}/>));
  await click('确认发布');expect(model.setPublication).toHaveBeenCalledWith(null);expect(onPublished).not.toHaveBeenCalled();
- await act(async()=>complete({id:'queued-publication',status:'complete'}));expect(onPublished).toHaveBeenCalledTimes(1);
+ await act(async()=>complete({id:'queued-publication',status:'complete'}));expect(onPublished).toHaveBeenCalledTimes(1);expect(onPublished).toHaveBeenCalledWith(model.publication);
 });

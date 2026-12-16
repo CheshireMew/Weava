@@ -30,6 +30,7 @@ function fixture() {
     'runtime/crypto-assets/video.ts': 'export const endpoint="https://app.notion.com";',
     'runtime/crypto-assets/browser.js': '// video retry',
     'runtime/crypto-assets/announcements.js': '// announcements',
+    'runtime/crypto-assets/equities.css': '.eq-list-header {font-size:13px}',
   };
   for (const [path, source] of Object.entries(files)) {
     mkdirSync(dirname(join(program.root, path)), { recursive: true });
@@ -63,6 +64,7 @@ it('updates compiled and editable business code while preserving site data and r
   expect(readFileSync(join(root, 'extensions/index.ts'), 'utf8')).toContain('./crypto-src/index.ts');
   expect(readFileSync(join(root, 'extensions/crypto-src/video.ts'), 'utf8')).toContain('app.notion.com');
   expect(readFileSync(join(root, 'extensions/templates/stocks.html'), 'utf8')).toBe('<p>site template</p>');
+  expect(readFileSync(join(root, 'extensions/templates/equities.css'), 'utf8')).toContain('font-size:13px');
   expect(readFileSync(join(root, 'extensions/state/stocks.json'), 'utf8')).toBe('{"owned":"cache"}');
   expect(hash(readFileSync(join(root, 'weava.sqlite')))).toBe(before);
   expect(json(join(root, 'extensions/program-packages.json')).packages['crypto-blacknico']).toMatchObject({ programId: program.manifest.id, manifestHash: program.manifestHash });

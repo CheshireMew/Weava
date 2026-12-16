@@ -90,6 +90,7 @@ export function responsiveImages(site: MediaDisplaySource, html: string) {
   const $ = load(html, null, false);
   $('img[src]').each((_i, el) => {
     const node = $(el);
+    if (!node.attr('data-weava-original')) node.attr('data-weava-original', node.attr('src')!);
     const attributes = imageAttributes(site, node.attr('src')!);
     if (attributes.style)
       node.attr('style', [node.attr('style'), attributes.style].filter(Boolean).join(';'));

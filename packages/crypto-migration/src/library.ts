@@ -2,11 +2,12 @@ import { load } from 'cheerio';
 import { schemaTypes, type Block, type Entry, type Settings, type ContentType } from '@weava/contracts';
 import { contentIconName } from '../../core/src/content-icons.ts';
 import {importedPageMetadata} from '../../core/src/imported-seo.ts';
+import {cryptoBrandAssets,repairCryptoPresentation} from './library-presentation.ts';
 
 /** One-time adapter. The reusable theme has no knowledge of this source site. */
 export function convertCryptoLibrary(entries: Entry[], settings: Settings, types: ContentType[]) {
   const paths = new Map(entries.map(entry => [entry.path, entry]));
-  const assets: Record<string,string> = {};
+  const assets: Record<string,string> = {...cryptoBrandAssets};
   const downloadIds = new Set<string>();
   for (const entry of entries.filter(e=>e.kind==='page'&&e.compatibility?.main)) {
     const doc=load(entry.compatibility!.main);
@@ -39,7 +40,7 @@ export function convertCryptoLibrary(entries: Entry[], settings: Settings, types
       for(const key of ['platform','service','kind']) {const values=[...new Set(items.map(e=>e.fields[key]))];if(values.length===1&&values[0]&&!(key==='kind'&&values[0]==='article'))fields[key]=values[0];}
       const category=[...new Set(items.flatMap(e=>e.categories))];
       return block('collection',{title:$(node).find('h2').first().text(),presentation,limit:Math.min(100,Math.max(3,ids.length)),pagination:false,
-        ...action(node),...($(node).find('.card-grid.four').length?{columns:4}:{}),...($(node).hasClass('featured-section')?{featured:true,ids}:{}),
+        ...action(node),...($(node).find('.card-grid.four').length?{columns:4}:{}),...($(node).hasClass('featured-section')?{featured:true,...(ids.length?{ids}:{})}:{}),
         ...($(node).hasClass('learning-stage')?{stageNumber:stageNumber(node)}:{}),
         ...(presentation==='list'?{ids}: {fields,...(category.length===1?{category:category[0]}:{})})});
     };
@@ -93,5 +94,5 @@ export function convertCryptoLibrary(entries: Entry[], settings: Settings, types
   const nextTypes=types.map(t=>({...t,fields:[...t.fields.filter(f=>!['platform','service','kind','readMinutes'].includes(f.key)),...fields,{key:'readMinutes',label:'阅读分钟数',type:'number' as const,min:1}],admin:{...t.admin,columns:['title','platform','kind','updatedAt']}}));
   const shell=load(entries.find(e=>e.path==='/')?.compatibility?.shell||'');
   const nextSettings:Settings={...settings,theme:'library',extensions:{...settings.extensions,library:{brandTitle:shell('.brand-word').first().clone().children().remove().end().text()||settings.name,brandSubtitle:shell('.brand-by').first().text(),favicon:'/site-assets/favicon.svg',footerLinks:shell('.footer-main>div a').toArray().map(a=>({label:shell(a).text(),url:shell(a).attr('href')}))}}};
-  return {entries:converted,settings:nextSettings,types:nextTypes,assets};
+  return {entries:converted.map(repairCryptoPresentation),settings:nextSettings,types:nextTypes,assets};
 }

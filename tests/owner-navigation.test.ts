@@ -8,7 +8,40 @@ const page = (header: string) => '<!doctype html><html><head><title>网页</titl
 
 it('keeps anonymous pages unchanged and adds no owner-only markup', () => {
   const input = page('<header data-weava-admin-actions><a href="/search/">搜索</a></header>');
-  expect(addOwnerNavigation(input, { ...options, owner: false })).toBe(input);
+  expect(addOwnerNavigation(input, { ...options, owner: false, entry: { id: 'post', label: '编辑' } })).toBe(input);
+});
+
+it.each(['library-theme', 'newsletter', 'custom-site'])('edits the current entry in the %s article byline', theme => {
+  const input = `<html><head></head><body class="${theme}"><header data-weava-admin-actions></header><main><header class="article-heading"><h1>文章</h1><div class="meta">作者 · 日期</div></header><article data-article-body>正文</article></main></body></html>`;
+  const html = addOwnerNavigation(input, { ...options, adminPath: '/dashboard/', entry: { id: 'wordpress:文章/1', label: 'Edit' } });
+  const $ = load(html), link = $('.article-heading .meta > [data-weava-edit-entry]');
+  expect(link.text()).toBe('Edit');
+  expect(link.attr('href')).toBe('/dashboard/?entry=' + encodeURIComponent('wordpress:文章/1'));
+  expect($('[data-weava-admin-entry]')).toHaveLength(1);
+  expect($('[data-article-body]').text()).toBe('正文');
+  expect(addOwnerNavigation(html, { ...options, entry: { id: 'wordpress:文章/1', label: 'Edit' } })).toBe(html);
+});
+
+it('adds editing even when the admin navigation is already present and falls back to the page heading', () => {
+  const input = page('<header><a data-weava-admin-entry href="/admin/">后台</a></header>');
+  const $ = load(addOwnerNavigation(input, { ...options, entry: { id: 'page', label: '编辑' } }));
+  expect($('h1 + [data-weava-edit-entry]').attr('href')).toBe('/admin/?entry=page');
+  expect($('[data-weava-admin-entry]')).toHaveLength(1);
+});
+
+it('preserves an existing note edit link and adds no edit action without a current entry', () => {
+  const input = page('<a data-weava-edit-entry href="/admin/?panel=notes&entry=note">编辑</a>');
+  const $ = load(addOwnerNavigation(input, { ...options, entry: { id: 'note', label: '编辑' } }));
+  expect($('[data-weava-edit-entry]')).toHaveLength(1);
+  expect($('[data-weava-edit-entry]').attr('href')).toContain('panel=notes');
+  expect(load(addOwnerNavigation(page(''), options))('[data-weava-edit-entry]')).toHaveLength(0);
+});
+
+it('uses the shared note editing destination and works in a custom page without a main element', () => {
+  const input='<html><head></head><body><header data-weava-entry-actions>作者</header><p>笔记</p></body></html>';
+  const $=load(addOwnerNavigation(input,{...options,entry:{id:'note:1',label:'编辑',panel:'notes'}}));
+  expect($('header [data-weava-edit-entry]').attr('href')).toBe('/admin/?panel=notes&entry=note%3A1');
+  expect($('[data-weava-edit-entry]')).toHaveLength(1);
 });
 
 it.each(['header-actions', 'nl-header-actions', 'site-header wrap'])('uses the shared owner entry in the %s header', className => {

@@ -2,7 +2,10 @@ import type { FieldDefinition } from '@weava/contracts';
 import { mediaKind } from '@weava/contracts';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Dialog } from './Dialog.tsx';
-import { clipboardImages } from './file-drop.tsx';
+import { allowFileDrop, clipboardImages, hasDroppedFiles } from './file-drop.tsx';
+import { selectedMedia, type MediaSelectionOptions } from './media-models.ts';
+import type { SelectedMedia } from './media-models.ts';
+export type { SelectedMedia } from './media-models.ts';
 import { MediaUploadList, startMediaUploads, useMediaUploads } from './media-uploads.tsx';
 import { useDebouncedValue } from './useDebouncedValue.ts';
 import { useAdminQuery } from './useAdminQuery.ts';
@@ -10,14 +13,6 @@ import { LoadingState } from './LoadingState.tsx';
 import { useMediaQuery } from './useMediaQuery.ts';
 import type { ApiOutput } from '@weava/contracts/api';
 
-export interface SelectedMedia {
-  id: string;
-  url: string;
-  name: string;
-  alt?: string;
-  caption?: string;
-  kind: 'image' | 'video' | 'audio' | 'file';
-}
 export interface SelectedContent {
   id: string;
   title: string;
@@ -31,10 +26,12 @@ type Picker = {
   kind?: string;
   reference?: ReferenceOptions;
   link?: LinkContext;
+  storedOnly?: boolean;
+  excludeIds?: string[];
   resolve: (value: any) => void;
 };
 const Context = createContext<{
-  media: (kind?: string, groupId?: string) => Promise<SelectedMedia | null>;
+  media: (kind?: string | MediaSelectionOptions, groupId?: string) => Promise<SelectedMedia | null>;
   content: (options?: ReferenceOptions) => Promise<SelectedContent | null>;
   contentLink: (link: LinkContext) => Promise<SelectedContent | null>;
 } | null>(null);
@@ -66,16 +63,10 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
-  const open = (
-    type: Picker['type'],
-    kind?: string,
-    reference?: ReferenceOptions,
-    initialGroup?: string,
-    link?: LinkContext,
-  ) =>
+  const open = (options: Omit<Picker, 'resolve'>, initialGroup?: string) =>
     new Promise<any>((resolve) => {
       pending.current?.resolve(null);
-      const next = { type, kind, reference, link, resolve };
+      const next = { ...options, resolve };
       pending.current = next;
       setPicker(next);
       setAddressOpen(false);
@@ -108,19 +99,31 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
   const suggested = suggestions.data ?? [];
   const suggestedIds = new Set(suggested.map(item => item.id));
   const result = query.data ?? { items: [], total: 0, pages: 0 }, loading = query.loading;
+  const selectableItems = result.items.filter((row: any) => row.id !== picker?.link?.id && !picker?.excludeIds?.includes(row.id) && !suggestedIds.has(row.id));
   useEffect(() => { setError(query.error || groupQuery.error); }, [query.error, groupQuery.error]);
-  const uploadItems = uploads.filter(item => (!picker?.kind || mediaKind(item.name) === picker.kind)
+  const uploadItems = uploads.filter(item => !picker?.excludeIds?.includes(item.row?.id ?? '') && (!picker?.kind || mediaKind(item.name) === picker.kind)
     && (!group || (group === '__ungrouped__' ? !item.groupId : item.groupId === group))
     && item.name.toLowerCase().includes(searchTerm.toLowerCase())
     && (item.status !== 'complete' || page === 1 && !result.items.some((row: any) => row.id === item.row?.id)));
-  const uploadFiles = (files: File[]) => startMediaUploads(files, group && group !== '__ungrouped__' ? group : undefined);
+  const uploadFiles = (files: File[]) => {
+    if (picker?.kind && files.some(file => mediaKind(file.name) !== picker.kind)) {
+      const labels: Record<string,string> = {image:'图片',video:'视频',audio:'音频',file:'附件'};
+      setError('请选择' + (labels[picker.kind] ?? '支持的文件') + '，文件类型需要与当前选择器一致。');
+      return;
+    }
+    setError('');
+    startMediaUploads(files, group && group !== '__ungrouped__' ? group : undefined);
+  };
   const title = picker?.type === 'media' ? '选择媒体' : picker?.link ? '选择要链接的内容' : '选择内容';
   return (
     <Context.Provider
       value={{
-        media: (kind, groupId) => open('media', kind, undefined, groupId),
-        content: (options) => open('content', undefined, options),
-        contentLink: (link) => open('content', undefined, undefined, undefined, link),
+        media: (kind, groupId) => {
+          const {groupId: initialGroup, ...options} = typeof kind === 'string' ? {kind,groupId} : kind ?? {groupId};
+          return open({type:'media',...options}, initialGroup);
+        },
+        content: (reference) => open({type:'content',reference}),
+        contentLink: (link) => open({type:'content',link}),
       }}
     >
       {children}
@@ -128,6 +131,11 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
         <Dialog
           className="asset-dialog"
           label={title}
+          onDragOver={event => { if (picker.type === 'media') allowFileDrop(event); }}
+          onDrop={event => {
+            if (picker.type !== 'media' || !hasDroppedFiles(event.dataTransfer)) return;
+            event.preventDefault(); event.stopPropagation(); uploadFiles(Array.from(event.dataTransfer.files));
+          }}
           onClose={() => finish(null)}
           onPaste={event => {
             if (picker.type !== 'media' || addressOpen || picker.kind && picker.kind !== 'image') return;
@@ -141,7 +149,7 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
           <div className="modal-title">
             <h2>{title}</h2>
             <div className="dialog-actions">
-              {picker.type === 'media' && (
+              {picker.type === 'media' && !picker.storedOnly && (
                 <button
                   onClick={() => {
                     setAddress('');
@@ -217,13 +225,13 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
               <strong>{item.title}</strong>{item.description && <small>{item.description}</small>}
             </button>)}
           </section>}
-          {picker.type === 'media' && <MediaUploadList items={uploadItems} select={row => finish({ ...row.value, id: row.id, kind: kindOf(row.value.url) })} />}
+          {picker.type === 'media' && <MediaUploadList items={uploadItems} select={row => finish(selectedMedia(row))} />}
           {loading && <LoadingState label="读取可选内容" />}
           <div
             className={picker.type === 'media' ? 'selector-media' : 'selector-content'}
             aria-busy={loading}
           >
-            {result.items.filter((row: any) => row.id !== picker.link?.id && !suggestedIds.has(row.id)).map((row: any) => (
+            {selectableItems.map((row: any) => (
               <button
                 key={row.id}
                 className="selector-item"
@@ -234,8 +242,7 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
                     return;
                   }
                   try {
-                    let url = row.value.url;
-                    finish({ ...row.value, url, kind: kindOf(url) });
+                    finish(selectedMedia(row));
                   } catch (error: any) {
                     setError(error.message);
                   }
@@ -255,12 +262,12 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
               </button>
             ))}
           </div>
-          {!loading && !error && !result.total && !uploadItems.length && !suggested.length && (
+          {!loading && !error && !selectableItems.length && !uploadItems.length && !suggested.length && (
             <p role="status">
               {q
                 ? '没有匹配的内容，请换个关键词。'
                 : picker.type === 'media'
-                  ? '媒体库还是空的，可以上传第一个文件。'
+                  ? result.total ? '当前没有可选的媒体，可以上传文件或调整筛选条件。' : '媒体库还是空的，可以上传第一个文件。'
                   : '还没有可以引用的内容。'}
             </p>
           )}

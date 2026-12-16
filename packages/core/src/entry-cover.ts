@@ -49,6 +49,22 @@ export function contentCover(entry: Entry | PublishedEntry): string {
   return entry.cover || publishedDisplay(entry)?.bodyCover || (publishedDisplay(entry)?'':firstBodyImage(entry));
 }
 
+/** A cover selected from the body need not be printed a second time above it. */
+export function bodyContainsCover(entry: Entry | PublishedEntry, base: string): boolean {
+  if (!entry.cover) return false;
+  const normalize = (value: string) => {
+    try { const url = new URL(value, base); return decodeURI(url.origin + url.pathname); }
+    catch { return value; }
+  };
+  const cover = normalize(entry.cover);
+  if (!('html' in entry)) return normalize(firstBodyImage(entry)) === cover;
+  const $ = load(entry.html ?? '', null, false);
+  return $('img').toArray().some(node => {
+    const image = $(node), source = image.closest('[data-zoom]').attr('data-zoom') || image.attr('data-weava-original') || image.attr('src');
+    return !!source && normalize(source) === cover;
+  });
+}
+
 /** Manual cover, first body image, then a stable local photo for imageless articles. */
 export function entryCover(entry: Entry | PublishedEntry, definition?:Pick<ContentType,'id'|'format'>): string {
   if(isNoteType(definition??{id:entry.type}))return '';

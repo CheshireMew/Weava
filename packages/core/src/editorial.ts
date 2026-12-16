@@ -34,7 +34,15 @@ export function entrySummary(entry: Entry, html?: string, renderPrefix?: (blocks
     const index = source.search(/<!--\s*more\s*-->/i);
     return index >= 0 ? summaryText(renderDocument({ ...entry.document, source: source.slice(0, index) } as Entry['document'])) : '';
   }
-  return [...summaryText(html ?? renderDocument(entry.document))].slice(0, 180).join('');
+  let source = html ?? renderDocument(entry.document);
+  if (entry.blocks.length && renderPrefix) {
+    const generated = new Set(['collection','content-list','tag-list','shared','content-detail','entry-heading','entry-fields','entry-toc']);
+    const authored = (blocks: Block[]): Block[] => blocks.flatMap(block => generated.has(block.type) ? [] : [{
+      ...block, ...(block.children ? {children:authored(block.children)} : {}),
+    }]);
+    source = renderPrefix(authored(entry.blocks));
+  }
+  return [...summaryText(source)].slice(0, 180).join('');
 }
 export function recommendedEntries(entry: Entry, release: Release, limit = 6) {
   const take = Math.max(0, limit), index = releaseIndex(release);

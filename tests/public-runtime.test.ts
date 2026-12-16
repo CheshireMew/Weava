@@ -2,6 +2,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {load} from 'cheerio';
 import {Site} from '../packages/core/src/site.ts';
 import {entrySchema} from '@weava/contracts';
 import {selectPublicPage} from '../packages/core/src/public-page-selection.ts';
@@ -40,6 +41,25 @@ it('uses draft settings for the final preview transform and the custom-page SDK'
   expect(await response!.text()).toContain('Copy code');expect(runtime.transform.mock.calls[0][1].settings.language).toBe('en');
   const business=new BusinessStore(runtime.site.root,'migrate');
   try{const sdk=websiteContext(runtime.site,business,{enqueue:vi.fn()},ctx.request,true,preview.entry,false,preview.release);expect(sdk.settings.language).toBe('en');expect(sdk.content.get('page').id).toBe('page');}finally{business.close();}
+});
+it('adds the current entry edit link through middleware and keeps it out of anonymous responses',async()=>{
+ const render=async()=>new Response('<html><head></head><body><header data-weava-admin-actions></header><main><h1>Page</h1><p>正文</p></main></body></html>',{headers:{'Content-Type':'text/html'}});
+ const auth=vi.spyOn(runtime.site,'authenticate').mockReturnValue(true);
+ const owner=await onRequest(context('/page/',{Cookie:'weava-session=owner'}),render);
+ expect(load(await owner!.text())('[data-weava-edit-entry]').attr('href')).toBe('/admin/?entry=page');
+ expect(owner!.headers.get('Cache-Control')).toBe('private, no-store');
+ auth.mockReturnValue(false);
+ const anonymous=await onRequest(context('/page/'),render);expect(await anonymous!.text()).not.toContain('data-weava-edit-entry');
+ auth.mockRestore();
+});
+it('uses the selected preview entry and hides all owner controls in embedded previews',async()=>{
+ vi.spyOn(runtime.site,'authenticate').mockReturnValue(true);
+ const render=async()=>new Response('<html><head></head><body><main><h1>Preview</h1></main></body></html>',{headers:{'Content-Type':'text/html'}});
+ const ctx=context('/__preview/page',{Cookie:'weava-session=owner'});
+ const selected=selectPublicPage(runtime.site,ctx.url,true);ctx.locals.weavaRelease=selected.release;ctx.locals.weavaEntry=selected.entry;
+ const response=await onRequest(ctx,render);expect(load(await response!.text())('[data-weava-edit-entry]').attr('href')).toBe('/admin/?entry=page');
+ const embedded=context('/__preview/page?embedded=1',{Cookie:'weava-session=owner'});embedded.locals.weavaEntry=selected.entry;
+ expect(await (await onRequest(embedded,render))!.text()).not.toContain('data-weava-edit-entry');
 });
 it('revalidates stable public asset URLs after replacement',async()=>{
   const folder=join(runtime.site.root,'public');mkdirSync(folder);const file=join(folder,'logo.svg');writeFileSync(file,'<svg>old</svg>');

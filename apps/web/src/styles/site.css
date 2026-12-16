@@ -526,6 +526,11 @@ figcaption {
 :where(body[data-theme="default"]) .hero h1 { overflow-wrap: anywhere; text-wrap: balance; }
 :where(body[data-theme="default"]) .article-heading h1, .card h3 { overflow-wrap: anywhere; text-wrap: wrap; }
 .prose { max-width: 72ch; margin-inline: auto; overflow-wrap: anywhere; }
+.collection-filters { display:flex; align-items:end; flex-wrap:wrap; gap:12px; margin-block:20px; }
+.collection-filters label { display:grid; gap:6px; }
+.collection-filters :is(input,select,button) { min-height:40px; max-width:100%; padding:8px 12px; border:1px solid #aab2aa; border-radius:6px; background:transparent; color:inherit; font:inherit; }
+:where(body[data-theme="default"]) .reading:has(.template-article) { max-width:min(var(--width,1180px),calc(72ch + 64px)); font-size:17px; }
+:where(body[data-theme="default"]) .template-article > .prose { max-width:none; margin-inline:0; }
 .prose p + p,
 [data-article-body] p + p { margin-block-start: 1em; }
 .prose pre { overflow-x: auto; max-width: 100%; }

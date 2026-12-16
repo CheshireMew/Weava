@@ -95,6 +95,7 @@ export function App({ authentication, error, setError }: AppProps) {
     task,
   });
   const { record } = workspace.editor;
+  const publicationSelectionVersion = workspace.navigation.version();
   const feedbackContext = tab + ':' + (record?.id ?? 'list');
   useTransientMessage(error, () => setError(''), feedbackContext, 0);
   useTransientMessage(toast, () => setToast(''), feedbackContext, 3000);
@@ -338,17 +339,16 @@ export function App({ authentication, error, setError }: AppProps) {
         <PublicationDialog
           model={publicationController}
           error={error}
-          onPublished={async () => {
+          onPublished={async (review) => {
             try {
-              await editors.flush();
-              if(tab==='content'){
-                workspace.library.setStatus('all');
-                workspace.library.setLibraryPage(1);
-              }
-              workspace.navigation.clear();
+              if (activeTab.current !== 'content' || workspace.navigation.version() !== publicationSelectionVersion || !review.entries.some(item => item.id === workspace.navigation.current()?.id)) return;
+              await editors.prepare();
+              if (activeTab.current !== 'content' || workspace.navigation.version() !== publicationSelectionVersion || !workspace.navigation.finishPublication(review)) return;
+              workspace.library.setStatus('all');
+              workspace.library.setLibraryPage(1);
               setCompletedPublication(value => value + 1);
             } catch (error: any) {
-              setError('内容已发布，返回列表时保存后续修改失败：' + error.message);
+              setError('内容已发布，后续修改仍保留，请先处理：' + error.message);
             }
           }}
         />

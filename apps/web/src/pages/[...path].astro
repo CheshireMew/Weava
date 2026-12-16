@@ -15,6 +15,7 @@ import Library from '../themes/Library.astro';
 import NotesTimeline from '../components/NotesTimeline.astro';
 import { notesTimeline, notesPath, paginate } from '@weava/core/content';
 import ArticleComments from '../themes/ArticleComments.astro';
+import ArticleActions from '../themes/ArticleActions.astro';
 import SeoHead from '../components/SeoHead.astro';
 import Advertisement from '../components/Advertisement.astro';
 import SiteInfoLinks from '../components/SiteInfoLinks.astro';
@@ -27,6 +28,7 @@ try {page=selectPublicPage(site,Astro.url,owner,Astro.locals.weavaRelease);}
 catch(error) {if(!(error instanceof WeavaError))throw error;return new Response(error.message,{status:error.status,headers:{'Content-Type':'text/plain; charset=utf-8'}});}
 const {preview,release,entry}=page;
 Astro.locals.weavaRelease=release;
+Astro.locals.weavaEntry=entry;
 const privateArticle = entry?.visibility === 'private';
 if (preview || privateArticle) {
   Astro.response.headers.set('Cache-Control', 'private, no-store');
@@ -78,7 +80,7 @@ const discussion=interactive?engagement.summary(entry!.id,/^[a-f0-9]{64}$/.test(
 
 <!doctype html>
 {settings.theme === 'library' ? <Library release={release} entry={entry} prepared={libraryPage!} headerRegion={headerRegion} footerRegion={footerRegion} beforeRegion={beforeRegion} afterRegion={afterRegion} discussion={discussion} metadata={metadata} preview={preview} missing={missing} results={results} searchPagination={{...searchLinks,page:resultsPage.page,pages:resultsPage.pages,total:resultsPage.total}}/> : <>
-{settings.theme === 'newsletter' ? <Newsletter release={release} entry={entry} title={title} description={description} canonical={metadata.canonical} schema={schema} metadata={metadata} content={content} beforeRegion={beforeRegion} afterRegion={afterRegion} headerRegion={headerRegion} footerRegion={footerRegion} results={results} searchPagination={{ ...searchLinks, page: resultsPage.page, pages: resultsPage.pages, total: resultsPage.total }} preview={preview} missing={missing} owner={owner} discussion={discussion} /> : <>
+{settings.theme === 'newsletter' ? <Newsletter release={release} entry={entry} title={title} description={description} canonical={metadata.canonical} schema={schema} metadata={metadata} content={content} beforeRegion={beforeRegion} afterRegion={afterRegion} headerRegion={headerRegion} footerRegion={footerRegion} results={results} searchPagination={{ ...searchLinks, page: resultsPage.page, pages: resultsPage.pages, total: resultsPage.total }} preview={preview} missing={missing} discussion={discussion} /> : <>
 <html lang={settings.language}>
   <head
     ><meta charset="utf-8" /><meta
@@ -123,6 +125,7 @@ const discussion=interactive?engagement.summary(entry!.id,/^[a-f0-9]{64}$/.test(
         )
       }
       {entry?.kind === 'content' && <Advertisement settings={settings} position="articleBottom" />}
+      {entry?.kind === 'content' && !preview && !privateArticle && <ArticleActions language={settings.language} position="bottom" counts={discussion} />}
       {discussion&&<div class="site-discussion"><ArticleComments guestbook={entry?.template==='guestbook'} items={discussion.items} hasMore={discussion.hasMore} language={settings.language} timezone={settings.timezone} allowComments={entry?.allowComments}/></div>}
       {
         missing && (
@@ -165,11 +168,7 @@ const discussion=interactive?engagement.summary(entry!.id,/^[a-f0-9]{64}$/.test(
         <a href={settings.sourceUrl || '/about/'}>{settings.sourceUrl ? t('源代码') : t('关于')}</a>}
       <a href="/rss.xml">RSS</a>
     </footer>}
-    {!preview && <script src="/weava-ui.js" defer is:inline />}
-    {interactive&&<script src="/weava-article.js" defer is:inline />}
-    {!preview && entry?.kind === 'content' && <script src="/weava-article-copy.js" defer is:inline />}
     {features.includes('analytics') && !preview && !privateArticle && !missing && <script src="/weava-analytics.js" defer is:inline />}
-  {(!preview || Astro.url.searchParams.get('embedded') !== '1') && <script src="/weava-code.js" defer is:inline />}
   </body>
 </html>
 </>}

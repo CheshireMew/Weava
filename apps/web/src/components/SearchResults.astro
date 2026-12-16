@@ -16,4 +16,7 @@ const query=Astro.url.searchParams.get('q')??'';
 
 <style>
   .search-results { overflow-wrap: anywhere; }
+  .search-results article { padding-block: 20px; border-bottom: 1px solid var(--line, #ddd); }
+  .search-results h2 { margin: 0 0 8px; font-size: clamp(18px, 2vw, 22px); line-height: 1.5; }
+  .search-results p { margin: 0; font-size: 15px; line-height: 1.8; }
 </style>

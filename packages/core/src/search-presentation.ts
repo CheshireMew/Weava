@@ -12,6 +12,6 @@ export function searchPresentation(entry: PublishedEntry, query: string) {
   };
   const text = htmlSearchText(entry.html ?? '').replace(/\s+/g,' ').normalize('NFKC');
   const first = pattern ? text.search(pattern) : -1;
-  const start = Math.max(0,first-65), snippet = (start?'…':'')+text.slice(start,start+220)+(text.length>start+220?'…':'');
+  const start = Math.max(0,first-36), snippet = (start?'…':'')+text.slice(start,start+120)+(text.length>start+120?'…':'');
   return {title:highlight(entry.title),snippet:highlight(snippet || entry.description)};
 }

@@ -1,6 +1,7 @@
 import { cloneBlocks, layoutSchema, WeavaError, type Layout, type Entry, type Release, type Block } from '@weava/contracts';
 import type { Site } from './site.ts';
 import {publishedHasBlocks} from './release-reader.ts';
+import { archiveCollection, implicitArchive } from './collection-pages.ts';
 
 const block = (id: string, type: string, props: Record<string, any> = {}, children?: Block[]): Block => ({ id, type, props, ...(children ? { children } : {}) });
 export const builtInLayouts: Layout[] = [
@@ -31,6 +32,8 @@ export function layoutFor(entry: Entry, release: Release) {
   const layout = [...(release.layouts ?? []), ...builtInLayouts].find((layout) => layout.id === id);
   if (!layout || layout.kind !== 'template') throw new WeavaError('页面模板不存在：' + id);
   if (layout.appliesTo !== 'any' && layout.appliesTo !== entry.kind) throw new WeavaError('模板不适用于这类内容：' + layout.label);
+  if (implicitArchive(entry,release))
+    return {...layout,blocks:[block('heading','entry-heading',{cover:'hide'}),archiveCollection(release)]};
   return layout;
 }
 export function visitBlocks(blocks: Block[], visit: (block: Block) => void) {

@@ -10,6 +10,7 @@ import {
   type Release,
 } from '@weava/contracts';
 import { existsSync } from 'node:fs';
+import { collectionArchiveEntry } from './collections.ts';
 import { join } from 'node:path';
 import { digest } from '../../runtime-common/src/identity.ts';
 import { validateFields } from './documents.ts';
@@ -110,6 +111,7 @@ export function validatePublicationRelease(
   const customRoutes = siteRoutes(site.root);
   const validPath = (path: string, seen = new Set<string>()): boolean => {
     if (customRoutes.matches(path)) return true;
+    if (/\/page\/[1-9]\d*\/$/.test(path) && collectionArchiveEntry(release,new URL(path,settings.domain))) return true;
     if (
       paths.has(path) ||
       /^\/(media|api|video|search)(\/|$)/.test(path) ||

@@ -2,7 +2,7 @@ import {afterEach, expect, it} from 'vitest';
 import {Window, type HTMLButtonElement as HappyButton} from 'happy-dom';
 import {readFileSync} from 'node:fs';
 
-const script = readFileSync('apps/web/public/weava-article.js', 'utf8');
+const script = readFileSync('apps/web/public/weava-ui.js', 'utf8') + '\n' + readFileSync('apps/web/public/weava-article.js', 'utf8');
 const windows: Window[] = [];
 afterEach(async () => { for (const window of windows.splice(0)) await window.happyDOM.close(); });
 const comment = {id:'reply', author:'读者', body:'原评论', createdAt:'2026-11-01T00:00:00Z', likes:0};
@@ -120,6 +120,20 @@ it('accepts a successful sort reload after initialization failed', async () => {
   f.query('[data-comment-sort]').dispatchEvent(new f.window.Event('change')); await tick();
   f.query('[data-refresh-captcha]').click(); await tick();
   expect(attempts).toBe(2); expect(f.calls.some(call => call.action === 'comment-captcha')).toBe(true);
+});
+
+it('explains network failures in the site language and preserves a comment for retry', async () => {
+ let offline=true;
+ const f=fixture(async action=>{
+  if(action==='comment'&&offline)throw new TypeError('Failed to fetch');
+  if(action==='comment-captcha')return {id:'captcha',image:'data:image/png;base64,'};
+  return {...summary,comment:{status:'visible'}};
+ });
+ await tick();f.query('[data-refresh-captcha]').click();await tick();
+ f.query('[name=author]').value='作者';f.query('[name=body]').value='保留内容';f.query('[name=captcha]').value='1234';f.submit();await tick();await tick();
+ expect(f.query('[data-comment-message]').textContent).toBe('网络连接失败，请检查网络后重试。');
+ expect(f.query('[name=body]').value).toBe('保留内容');expect(f.query('[type=submit]').disabled).toBe(false);
+ offline=false;f.query('[name=captcha]').value='1234';f.submit();await tick();await tick();expect(f.query('[name=body]').value).toBe('');
 });
 
 it.each([false,true])('clears only an unchanged submitted draft (new edits: %s)', async changed => {

@@ -10,12 +10,32 @@ it('keeps the default shell out of other themes without relying on a site-specif
  document.body.dataset.theme='independent';expect(window.getComputedStyle(document.querySelector('header')!).height).not.toBe('64px');expect(window.getComputedStyle(document.querySelector('header')!).paddingLeft).not.toBe('32px');expect(window.getComputedStyle(document.body).lineHeight).not.toBe('1.7');
  window.happyDOM.abort();
 });
+
+it('uses one reading column for the default article heading and body without narrowing other templates',()=>{
+ const window=new Window(),document=window.document;
+ document.head.innerHTML='<style>'+readFileSync('apps/web/src/styles/site.css','utf8').replace(/^@import.*$/gm,'')+'</style>';
+ document.body.dataset.theme='default';document.body.innerHTML='<main class="reading"><div class="template-article"><header class="article-heading"><h1>标题</h1></header><article class="prose"><p>正文</p></article></div></main>';
+ expect(window.getComputedStyle(document.querySelector('.prose')!).maxWidth).toBe('none');expect(parseFloat(window.getComputedStyle(document.querySelector('.prose')!).marginInline)).toBe(0);
+ document.body.dataset.theme='newsletter';document.body.innerHTML='<div class="template-article"><article class="prose">另一主题的正文</article></div>';expect(window.getComputedStyle(document.querySelector('.prose')!).maxWidth).toBe('72ch');
+ window.happyDOM.abort();
+});
 it('keeps library component padding and typography stable while the shared shell is loaded',()=>{
  const window=new Window(),document=window.document;
  document.head.innerHTML='<style>'+readFileSync('apps/web/src/styles/site.css','utf8').replace(/^@import.*$/gm,'')+'\n'+readFileSync('apps/web/src/styles/library.css','utf8')+'</style>';
  document.body.className='library-theme';document.body.dataset.theme='library';document.body.innerHTML='<header class="site-header"><div class="header-inner"></div></header><section class="start-strip wrap"><div class="start-intro"><h2>First steps</h2></div></section><section class="reading-start wrap"><h2>Questions</h2></section>';
  expect(window.getComputedStyle(document.querySelector('.reading-start')!).paddingLeft).toBe('30px');expect(window.getComputedStyle(document.querySelector('.start-strip')!).paddingLeft).toBe('28px');expect(window.getComputedStyle(document.querySelector('h2')!).fontSize).toBe('17px');expect(window.getComputedStyle(document.querySelector('.site-header')!).height).not.toBe('64px');
  window.happyDOM.abort();
+});
+
+it('keeps both library article containers at the column width instead of centering nested 72ch bodies',()=>{
+ const window=new Window(),document=window.document;
+ document.head.innerHTML='<style>'+readFileSync('apps/web/src/styles/site.css','utf8').replace(/^@import.*$/gm,'')+'\n'+readFileSync('apps/web/src/styles/library.css','utf8')+'</style>';
+ document.body.className='library-theme';document.body.innerHTML='<div class="article-layout"><div class="article-main"><header class="article-heading"><h1>标题</h1></header><article class="article-body prose"><article class="prose"><p>正文</p></article></article></div><aside class="article-toc"></aside></div>';
+ try {
+  for(const body of document.querySelectorAll('.article-body,.article-body > .prose')) {
+   const style=window.getComputedStyle(body);expect(style.maxWidth).toBe('none');expect(style.marginInline).not.toBe('auto');
+  }
+ }finally{window.happyDOM.abort();}
 });
 it('preserves newsletter page edges, skip links and nested navigation after default styles are isolated',()=>{
  const window=new Window(),document=window.document;

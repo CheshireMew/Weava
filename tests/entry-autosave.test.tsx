@@ -15,7 +15,8 @@ import {HtmlPageText} from '../apps/admin/src/ImportedContentEditor.tsx';
 import {SelectorsProvider} from '../apps/admin/src/Selectors.tsx';
 import {isEditorComposing} from '../apps/admin/src/editor-composition.ts';
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(),waitJob:vi.fn(), repository: null as DraftRepository | null }));
+const mocks = vi.hoisted(() => ({ api: vi.fn(),waitJob:vi.fn(),download:vi.fn(), repository: null as DraftRepository | null }));
+vi.mock('../apps/admin/src/content-download.ts',()=>({downloadEntry:mocks.download}));
 vi.mock('../apps/admin/src/api.ts', () => ({ api: mocks.api,waitJob:mocks.waitJob }));
 vi.mock('../apps/admin/src/draft-repository.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../apps/admin/src/draft-repository.ts')>(),
@@ -306,6 +307,24 @@ it('encodes the full entry ID in ordinary preview URLs',async()=>{
   server={...server,id:'article%2Fpart?x#片段',value:{...server.value,id:'article%2Fpart?x#片段'}};
   await mount();await act(async()=>contentCommands({editor:model,library:{} as any,refresh:async()=>{},notify:()=>{}}).openPreview());
   expect(model.preview).toBe('/__preview/'+encodeURIComponent(server.id)+'?revision='+server.revision);
+});
+
+it('exports through the same save path so the download includes the latest editor content',async()=>{
+ await mount();await act(async()=>model.update({document:{version:1,format:'markdown',source:'刚刚输入的正文'}}));
+ await act(async()=>contentCommands({editor:model,library:{} as any,refresh:async()=>{},notify:vi.fn()}).exportContent());
+ expect(mocks.download).toHaveBeenLastCalledWith(expect.objectContaining({document:expect.objectContaining({source:'刚刚输入的正文'})}));expect(model.dirty).toBe(false);
+});
+it.each(['dirty','saved','different'])('keeps the editor after publication when current content is %s',async mode=>{
+ await mount();const review:any={entries:[{id:server.id,revision:server.revision}],options:{}};
+ if(mode==='different')await act(async()=>model.adopt({...server,id:'other',value:{...server.value,id:'other',title:'另一篇文章'}}));
+ else {await act(async()=>model.update({title:'发布期间的新修改'}));if(mode==='saved')await advance(1200);}
+ let closed:boolean|undefined;await act(async()=>{closed=contentCommands({editor:model,library:{} as any,refresh:async()=>{},notify:vi.fn()}).finishPublication(review);});
+ expect(closed).toBe(false);expect(model.record?.value.title).toBe(mode==='different'?'另一篇文章':'发布期间的新修改');
+});
+it('returns to the list only when the editor still shows the exact reviewed version',async()=>{
+ await mount();const review:any={entries:[{id:server.id,revision:server.revision}],options:{}};
+ let closed:boolean|undefined;await act(async()=>{closed=contentCommands({editor:model,library:{} as any,refresh:async()=>{},notify:vi.fn()}).finishPublication(review);});
+ expect(closed).toBe(true);expect(model.record).toBeNull();
 });
 
 it('preserves iframe composition locally and saves only the completed HTML input',async()=>{

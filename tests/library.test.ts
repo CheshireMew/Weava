@@ -13,9 +13,69 @@ import { analyzePage } from '../packages/manager/src/seo-check.ts';
 import { load } from 'cheerio';
 import {remoteMediaResponse} from '../packages/core/src/remote-media-response.ts';
 import {prepareLibraryPage} from '../apps/web/src/themes/library-page.ts';
+import {renderEntryTemplate} from '../packages/core/src/render.ts';
+import {renderFields} from '../packages/core/src/render-fields.ts';
+import {entrySummary} from '../packages/core/src/editorial.ts';
+import {renderBlocks} from '../packages/core/src/render.ts';
+import {mkdirSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
 
 const content=(id:string,options:Record<string,any>={}):PublishedEntry=>({...entrySchema.parse({id,kind:'content',type:'resource',title:id,path:'/resources/'+id+'/',status:'published',publishedAt:'2026-01-01T00:00:00Z',fields:{platform:'Web'},...options}),html:'<p>正文</p>',revisionId:1,modifiedAt:'2026-01-01T00:00:00Z'});
 const release=():Release=>({id:'r',createdAt:'2026-01-01T00:00:00Z',label:'test',settings:{...defaultSettings,theme:'library'},types:[{id:'resource',label:'资料',pathPrefix:'/resources/',template:'article',fields:[{key:'platform',label:'平台',type:'select',options:['Web','Windows'],filterable:true}]}],entries:[content('first'),content('private',{visibility:'private'}),content('second',{publishedAt:'2026-02-01T00:00:00Z'})]});
+it('summarizes authored text without catalogue controls or other entries',()=>{
+ const r=release(),page=entrySchema.parse({id:'resources',kind:'page',title:'资源',path:'/resources/',blocks:[{id:'list',type:'collection',props:{presentation:'catalog'}}]});
+ const summarize=(entry:typeof page)=>entrySummary(entry,renderBlocks(entry.blocks,r,entry),blocks=>renderBlocks(blocks,r,entry));
+ expect(summarize(page)).toBe('');
+ expect(summarize({...page,blocks:[{id:'intro',type:'richtext',props:{text:'<p>作者写的介绍。</p>'}},...page.blocks]})).toBe('作者写的介绍。');
+ expect(summarize({...page,description:'手写摘要'})).toBe('手写摘要');
+});
+it('uses field labels for public select values, including multi-selects and unknown legacy values',()=>{
+ const r=release(),defs=[{key:'kind',label:'形式',type:'select' as const,options:['article'],optionLabels:{article:'文章'},multiple:true}];
+ expect(load(renderFields(defs,{kind:['article','legacy']},r))('dd').text()).toBe('文章、legacy');
+});
+it('does not duplicate a body image as an automatic cover, while preserving an explicit cover choice',()=>{
+ const r=release(),entry={...content('graphic',{cover:'/media/original.png'}),html:'<p>先读正文</p><button data-zoom="/media/original.png"><img src="/media/small.webp"></button>'};
+ expect(load(renderEntryTemplate(entry,r))('.article-heading img')).toHaveLength(0);
+ r.layouts=[{id:'forced',kind:'template',label:'封面',appliesTo:'content',blocks:[{id:'heading',type:'entry-heading',props:{cover:'show'}},{id:'body',type:'entry-body',props:{}}]}];
+ expect(load(renderEntryTemplate({...entry,template:'forced'},r))('.article-heading img')).toHaveLength(1);
+ expect(load(renderEntryTemplate(entry,r))('button[data-zoom]')).toHaveLength(1);
+});
+it('omits an empty optional section without changing explicit empty collection semantics',()=>{
+ const r=release(),page=entrySchema.parse({id:'home',kind:'page',title:'首页',path:'/'});
+ const block={id:'empty',type:'collection',props:{title:'空栏目',ids:[],featured:true,pagination:false}};
+ expect(collectionEntries(r,block.props)).toHaveLength(0);
+ expect(libraryBlocks([block],r,page,new URL('https://example.com/'),{})).not.toContain('空栏目');
+});
+it('renders stock summary and directory from the same snapshot before client JavaScript',()=>{
+ const root=join(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests','stock-first-paint-'+randomUUID());mkdirSync(join(root,'extensions/templates'),{recursive:true});
+ writeFileSync(join(root,'extensions/templates/stocks.html'),'<section id="equities-page"><strong data-eq-stat="all">7662</strong><strong data-eq-stat="spot">7583</strong><strong data-eq-stat="perpetual">377</strong><strong data-eq-stat="shared">2801</strong><p id="eq-count"></p><div id="eq-list"></div></section>');
+ const items=[{ticker:'A',name:'Alpha',trading_types:['spot','perpetual'],platforms:['one','two'],offerings:[]},{ticker:'B',name:'Beta',trading_types:['spot'],platforms:['one'],offerings:[]}];
+ const provider=cryptoBlocks({root,stocks:{items},read:()=>({})} as any),$=load(provider.blocks['crypto-blacknico:stocks']({} as any,release()));
+ expect($('[data-eq-stat]').map((_i,el)=>$(el).text()).get()).toEqual(['2','2','1','1']);
+ expect($('#eq-count').text()).toBe('共 2 个标的');expect($('.eq-stock')).toHaveLength(2);
+});
+it('uses the shared article heading with the author and published date instead of dropping the byline',()=>{
+ const r=release(),entry=content('article',{author:'作者',title:'文章标题'});
+ const prepared=prepareLibraryPage({media:{version:()=>'',get:()=>null}},r,entry,new URL('https://example.com/resources/article/'),{});
+ const heading=load(prepared.heading);
+ expect(heading('h1').text()).toBe('文章标题');expect(heading('.meta').text()).toContain('作者');expect(heading('.meta').text()).toContain('2026');
+ expect(load(prepared.body)('h1')).toHaveLength(0);expect(load(prepared.metadataHtml)('h1')).toHaveLength(1);
+});
+it('keeps article bodies and catalogue headings semantic without a site extension',()=>{
+ const r=release(),entry={...content('article'),html:'<article class="prose"><p>正文</p></article>'};
+ const prepared=prepareLibraryPage({media:{version:()=>'',get:()=>null}},r,entry,new URL('https://example.com/resources/article/'),{});
+ expect(load(prepared.body)('article.prose')).toHaveLength(0);expect(prepared.body).toContain('正文');
+ const page=entrySchema.parse({id:'catalog',kind:'page',title:'目录',path:'/resources/'});
+ const html=libraryBlocks([{id:'list',type:'collection',props:{presentation:'catalog'}}],r,page,new URL('https://example.com/resources/'),{});
+ expect(load(html)('.catalog-main .card-info h2')).toHaveLength(2);
+});
+it('preserves Crypto text-only card choices and referral semantics after a packaged extension refresh',()=>{
+ const r=release(),provider=cryptoBlocks({root:'',stocks:{items:[]},read:()=>({})} as any);
+ const html=provider.transformHtml('<html><body class="library-theme"><article class="content-card"><a class="card-visual" href="/resources/first/"><img src="/default-covers/one.svg"></a><div class="card-info">first</div></article><a href="https://www.okx.com/join/example" target="_blank">邀请</a></body></html>',r,new URL('https://example.com/'));
+ const $=load(html);expect($('.card-visual')).toHaveLength(0);expect($('[data-crypto-text-card]')).toHaveLength(1);
+ expect($('a[target="_blank"]').attr('rel')).toBe('sponsored noopener');
+});
 it('prepares custom Library output once and uses the actual page body for FAQ and video metadata',()=>{
  const r=release(),entry={...content('article'),blocks:[{id:'dynamic',type:'sample:body',props:{}}]},url=new URL('https://example.com/resources/article/');r.entries.push(entry);
  let rendered=0;const blocks={'sample:body':()=>{rendered++;return '<section><h2>真实正文</h2><div data-weava-faq><details><summary>问题</summary><div>回答</div></details></div><video src="https://example.com/video.mp4" poster="https://example.com/poster.jpg"></video></section>';}};

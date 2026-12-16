@@ -5,6 +5,7 @@ import { plain, renderDocument } from './documents.ts';
 import {collectionTextMatches} from './publication-catalog.ts';
 import {BoundedCache} from './cache.ts';
 import {releaseCatalog} from './release-reader.ts';
+import { pageCollections } from './collection-pages.ts';
 const results=new WeakMap<Release,BoundedCache<string,PublishedEntry[]>>();
 const text=new WeakMap<PublishedEntry,string>();
 
@@ -58,7 +59,6 @@ export function collectionArchiveEntry(release: Release, url: URL) {
   const match = url.pathname.match(/^(.*\/)page\/([1-9]\d*)\/$/);
   if (!match) return;
   const base = release.entries.find(e => e.kind === 'page' && e.path === match[1]);
-  const block = release.settings.theme === 'library' ? base?.blocks.find(b => b.type === 'collection' && b.props.presentation === 'catalog' && b.props.pagination !== false) : undefined;
-  if (!base || !block || Number(match[2]) > collectionPage(release, block, url).pages) return;
+  if (!base || !pageCollections(base,release).some(block=>Number(match[2])<=collectionPage(release,block,url).pages)) return;
   return { ...base, path: url.pathname };
 }

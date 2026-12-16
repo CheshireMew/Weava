@@ -45,13 +45,13 @@ it('shares pagination metadata and bounds across collections, notes, shared list
   const data = release([...posts, collection, notes], { settings: { ...defaultSettings, domain: 'https://example.test', theme: 'library' } });
   expect(pageMetadata(collection, data, url('/collection/?page=2&utm_source=test'))).toMatchObject({ canonical: 'https://example.test/collection/page/2/', indexable: true });
   expect(pageMetadata({ ...collection, path: '/collection/page/2/' }, data, url('/collection/page/2/')).canonical).toBe('https://example.test/collection/page/2/');
-  expect(pageMetadata(collection, release([...posts, collection]), url('/collection/?page=2')).indexable).toBe(false);
+  expect(pageMetadata(collection, release([...posts, collection]), url('/collection/?page=2')).indexable).toBe(true);
   expect(() => validatePagePagination(collection, data, url('/collection/?page=3'))).not.toThrow();
   expect(() => validatePagePagination(collection, data, url('/collection/?page=4'))).toThrow('分页不存在');
   const noteData = release([...posts, notes]);
   expect(pageMetadata(notes, noteData, url('/notes/?page=2')).canonical).toContain('page=2');
   expect(() => validatePagePagination(notes, noteData, url('/notes/?page=3'))).toThrow('分页不存在');
-  expect(pageMetadata(notes, data, url('/notes/?page=2')).indexable).toBe(false);
+  expect(pageMetadata(notes, data, url('/notes/?page=2')).indexable).toBe(true);
   const shared = article('shared', { kind: 'page', blocks: [
     { id: 'ref', type: 'shared', props: { layoutId: 'list-region' } },
     { id: 'short-list', type: 'cards', props: { pageKey: 'items', limit: 100 } },

@@ -237,11 +237,9 @@ input[type='checkbox'] {
 .editor-h2 {
   font-size: 24px;
 }
-.editor-paragraph {
-  margin-bottom: 12px;
-}
 .visual-editor :is(p, li, blockquote) { line-height: inherit; }
-.visual-editor :is(p, blockquote, ol, ul) { margin-block: 0 12px; }
+.visual-editor :is(p, blockquote, ol, ul) { margin-block: 0 1em; }
+.visual-editor a:not(.weava-link-button) { display: inline; line-height: inherit; vertical-align: baseline; margin: 0; padding: 0; }
 .visual-editor :is(ol, ul) { padding-inline-start: 1.5em; }
 .visual-editor li { margin-block: 0; }
 .visual-editor li + li { margin-block-start: 12px; }

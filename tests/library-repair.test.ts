@@ -19,3 +19,24 @@ it('repairs previously converted layout metadata from immutable history, preserv
   expect((await repairCryptoLibrary(site)).unchanged).toBe(true);expect(site.store.get('entry','home')!.revision).toBe(repaired.revision);
  }finally{site.close();}
 });
+
+it('repairs empty imported video queries and brand placeholders without rewriting documents or unpublished drafts',async()=>{
+ const site=new Site(join(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests','presentation-repair-'+randomUUID()));
+ try{
+  const settings=site.settings();site.saveSettings({...settings.value,theme:'library'},settings.revision);
+  const home=entrySchema.parse({id:'home',kind:'page',title:'首页',path:'/',status:'published',blocks:[
+   {id:'videos',type:'collection',props:{featured:true,fields:{kind:'video'},ids:[],limit:4,pagination:false}},
+   {id:'platforms',type:'link-list',props:{presentation:'tiles',items:[{url:'/platforms/binance/',label:'币安',icon:'B'}]}},
+  ]});
+  const about=entrySchema.parse({id:'about',kind:'page',title:'关于',path:'/about/',status:'published',description:'保留搜索摘要',fields:{libraryDescription:true},document:{version:1,format:'markdown',source:'保留作者正文'}});
+  site.saveEntry(home,null);site.saveEntry(about,null);site.saveEntry(entrySchema.parse({id:'binance',kind:'page',title:'币安',path:'/platforms/binance/',status:'published'}),null);site.publish();
+  const draft=entrySchema.parse({...home,id:'draft-home',path:'/draft/'});const saved=site.saveEntry(draft,null);site.publish({scope:'entries',ids:[draft.id],revisions:{[draft.id]:saved.revision}});
+  site.saveEntry({...draft,title:'尚未发布'},saved.revision);
+  const preview=await repairCryptoLibrary(site,true);expect(preview.changed.sort()).toEqual(['/','/about/']);expect(preview.skippedDrafts).toContain('/draft/');
+  const result=await repairCryptoLibrary(site);expect(result.changed.sort()).toEqual(['/','/about/']);
+  const r=site.visibleRelease()!,fixed=r.entries.find(e=>e.id==='home')!;
+  expect(fixed.blocks[0].props.ids).toBeUndefined();expect(fixed.blocks[1].props.items[0].icon).toBe('/site-assets/brand-binance.svg');
+  const finalAbout=r.entries.find(e=>e.id==='about')!;expect(finalAbout.fields.libraryDescription).toBe(false);expect(finalAbout.description).toBe(about.description);expect(finalAbout.document).toEqual(about.document);
+  expect(site.store.get('entry','draft-home')!.value.title).toBe('尚未发布');expect((await repairCryptoLibrary(site)).unchanged).toBe(true);
+ }finally{site.close();}
+});

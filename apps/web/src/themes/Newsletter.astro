@@ -41,10 +41,9 @@ interface Props {
   searchPagination?: { page: number; pages: number; total: number; previous: string | null; next: string | null };
   preview: boolean;
   missing: boolean;
-  owner: boolean;
   discussion: ReturnType<Engagement['summary']> | null;
 }
-const { release, entry, title, description, canonical, schema, metadata, content, headerRegion, footerRegion, beforeRegion, afterRegion, results, searchPagination, preview, missing, owner, discussion: loadedDiscussion } = Astro.props;
+const { release, entry, title, description, canonical, schema, metadata, content, headerRegion, footerRegion, beforeRegion, afterRegion, results, searchPagination, preview, missing, discussion: loadedDiscussion } = Astro.props;
 const settings = release.settings;
 const t=textFor(settings.language);
 const sidebarHtml = typeof settings.extensions.newsletter?.sidebarHtml === 'string'
@@ -69,7 +68,7 @@ const timelinePage=paginate(isNotes?notesTimeline(release):[],isNotes?Number(Ast
 const timelineLinks=pageLinks(timelinePage,Astro.url);
 const isSearch = Astro.url.pathname === '/search/';
 const listBlock = entry?.blocks.find((block) => block.type === 'content-list' || block.type === 'cards');
-const isListing = template === 'newsletter-archive';
+const isListing = template === 'newsletter-archive' && !entry?.blocks.some(block=>block.type==='collection');
 const sort = Astro.url.searchParams.get('sort') === 'popular' ? 'popular' : 'latest';
 const ordered = sort === 'popular' ? popular : posts;
 const grid = sort === 'popular' ? popular.slice(0, 9) : posts.slice(5, 14);
@@ -77,9 +76,11 @@ const matching = isListing ? selectEntries(ordered, { kind: 'content', type: lis
   category: listBlock?.props.category, tag: listBlock?.props.tag, query: listBlock?.props.query,
   fields: listBlock?.props.fields }, release.types, release.terms) : [];
 const listingPage = paginate(matching,
-  isListing ? wordpressArchivePage(entry, Astro.url) ?? Number(Astro.url.searchParams.get('page') ?? 1) : 1, Math.min(100, Number(listBlock?.props.limit) || 24));
+  isListing ? wordpressArchivePage(entry, Astro.url) ?? Number(Astro.url.searchParams.get('page') ?? /\/page\/([1-9]\d*)\/$/.exec(Astro.url.pathname)?.[1] ?? 1) : 1, Math.min(100, Number(listBlock?.props.limit) || 24));
 const listing = listingPage.items;
-const listingLinks = pageLinks(listingPage, Astro.url, 'page', entry);
+const listingUrl=new URL(Astro.url);
+if(isListing&&!entry?.source?.wordpressArchive)listingUrl.pathname=listingUrl.pathname.replace(/page\/[1-9]\d*\/$/,'');
+const listingLinks = pageLinks(listingPage, listingUrl, 'page', entry);
 const date = (item: PublishedEntry, year = false) => item.publishedAt
   ? new Intl.DateTimeFormat(settings.language, { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}), timeZone: settings.timezone }).format(new Date(item.publishedAt))
   : '';
@@ -200,7 +201,7 @@ const discussion = loadedDiscussion ?? { likes: 0, comments: 0, liked: false, it
             <section class="nl-categories"><h2>{t("分类")}</h2>{categories.map((category) => <a href={category.path}><span>{category.label}</span><span>{category.count}</span></a>)}</section>
           </aside>
         </div>
-      </> : isNoteEntry ? <><NoteDetail entry={entry!} release={release} editUrl={owner?`${site.auth.adminPath()}/?panel=notes&entry=${encodeURIComponent(entry!.id)}`:undefined}/>{interactive&&<ArticleComments allowComments={entry?.allowComments!==false} items={discussion.items} hasMore={discussion.hasMore} language={settings.language} timezone={settings.timezone}/>}</> : entry?.kind === 'content' ? <>
+      </> : isNoteEntry ? <><NoteDetail entry={entry!} release={release}/>{interactive&&<ArticleComments allowComments={entry?.allowComments!==false} items={discussion.items} hasMore={discussion.hasMore} language={settings.language} timezone={settings.timezone}/>}</> : entry?.kind === 'content' ? <>
         {outline.items.length > 0 && <aside class="nl-toc" data-toc data-open={String(tocOpen)}>
           <button type="button" class="nl-toc-handle" data-toc-toggle aria-label={t("展开文章目录")} aria-expanded={tocOpen} aria-controls="article-toc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7 6h14M7 12h14M7 18h14M2 6h1M2 12h1M2 18h1" /></svg></button>
           <div class="nl-toc-backdrop" data-toc-close hidden={!tocOpen}></div>
@@ -208,12 +209,12 @@ const discussion = loadedDiscussion ?? { likes: 0, comments: 0, liked: false, it
         </aside>}
         <Advertisement settings={settings} position="articleTop" />
         <ArticleBody html={outline.html}>
-          {owner && <a slot="edit" class="nl-article-edit" href={`${site.auth.adminPath()}/?entry=${encodeURIComponent(entry.id)}`}>{t("编辑")}</a>}
-          {interactive && <ArticleActions language={settings.language} slot="actions" position="top" counts={discussion} />}
+          {!preview && !privateArticle && <ArticleActions language={settings.language} slot="actions" position="top" counts={interactive ? discussion : null} />}
         </ArticleBody>
         <Advertisement settings={settings} position="articleBottom" />
 
-        {interactive && <><ArticleActions language={settings.language} position="bottom" counts={discussion} /><ArticleComments allowComments={entry?.allowComments !== false} items={discussion.items} hasMore={discussion.hasMore} language={settings.language} timezone={settings.timezone} /></>}
+        {!preview && !privateArticle && <ArticleActions language={settings.language} position="bottom" counts={interactive ? discussion : null} />}
+        {interactive && <ArticleComments allowComments={entry?.allowComments !== false} items={discussion.items} hasMore={discussion.hasMore} language={settings.language} timezone={settings.timezone} />}
         {posts.length > 1 && <section class="nl-article-recommendations" id="more-articles"><div class="nl-feed-heading"><nav class="nl-tabs" aria-label={t("推荐文章排序")}><button type="button" data-recommend-sort="related" aria-pressed="true">{t("相关")}</button><button type="button" data-recommend-sort="popular" aria-pressed="false">{t("热门")}</button><button type="button" data-recommend-sort="latest" aria-pressed="false">{t("最新")}</button></nav><a class="nl-icon" href="/search/" aria-label={t("搜索文章")}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg></a></div>
           {Object.entries(recommended).map(([order, items]) => <div data-recommend-list={order} hidden={order !== 'related'}>{items.map((item) => <article class="nl-recommend-item"><div><h2><a href={item.path}>{item.title}</a></h2><p>{item.description}</p><time datetime={item.publishedAt}>{date(item, true)}{item.author ? ` · ${item.author}` : ''}</time></div>{item.cover && <a href={item.path} tabindex="-1" aria-hidden="true"><img {...image(item, '150px')} alt="" loading="lazy" /></a>}</article>)}</div>)}
           <a class="nl-see-all" href={archiveUrl}>{t("查看全部文章")} <span aria-hidden="true">›</span></a>
@@ -231,10 +232,6 @@ const discussion = loadedDiscussion ?? { likes: 0, comments: 0, liked: false, it
     {showAdvertisements&&<div class="nl-wrap weava-advertisement-region nl-site-advertisement nl-site-advertisement-bottom"><Advertisement settings={settings} position="siteBottom" /></div>}
     <SiteInfoLinks release={release} />
     {footerRegion ? <footer class="nl-wrap" set:html={footerRegion} /> : <footer class="nl-footer nl-wrap"><a href="/">{settings.name}</a><nav aria-label={t("页脚")}><a href="/">{t("首页")}</a><a href={archiveUrl}>{t("归档")}</a><a href="/rss.xml">RSS</a>{feedLinks(entry, release).slice(1).map((link) => <a href={link.url}>{link.title} RSS</a>)}<a href="/sitemap.xml">{t("站点地图")}</a></nav><span>{settings.footer}</span></footer>}
-    {!preview && <script src="/weava-ui.js" defer is:inline />}
-    {!preview && (isArticle||isNoteEntry||isGuestbook) && <script src="/weava-article.js" defer is:inline />}
-    {!preview && isArticle && <script src="/weava-article-copy.js" defer is:inline />}
     {features.includes('analytics') && !preview && !privateArticle && !missing && <script src="/weava-analytics.js" defer is:inline />}
-  {(!preview || Astro.url.searchParams.get('embedded') !== '1') && <script src="/weava-code.js" defer is:inline />}
   </body>
 </html>
