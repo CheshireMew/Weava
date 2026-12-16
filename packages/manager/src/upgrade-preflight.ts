@@ -27,7 +27,7 @@ function readCachedPreflight(context: UpgradeContext, originalStamp: string) {
 async function captureCandidate(context: UpgradeContext, work: string, input: { inventory: ReturnType<typeof publicInventory>; paths: string[]; discovery?: 'selected'; origin: string; baseline: SeoSnapshot }) {
   const { installation, candidate, config, home, root, id, routes } = context; const { inventory, paths, discovery, origin, baseline } = input;
   const probe = await probeServer(installation.node, candidate, work, config.environment, { WEAVA_INSTALLATION: home, WEAVA_SITE_ID: id, WEAVA_RESOURCE_ROOT: root, WEAVA_SITE_BUILDS_ROOT: join(root, 'site-builds') });
-  try { return await captureSeo({ origin: probe.origin, domain: inventory.domain, paths, discovery, redirects: inventory.redirects, dynamicRedirects: inventory.dynamicRedirects, headers: probe.headers, routes: routes.map(route => ({ prefix: route.prefix, origin })), seed: baseline }); }
+  try { return await captureSeo({ origin: probe.origin, domain: inventory.domain, paths, discovery, redirects: inventory.redirects, dynamicRedirects: inventory.dynamicRedirects, headers: probe.headers, routes: routes.map(route => ({ prefix: route.prefix, origin })), seed: baseline, proxyRobots: baseline.proxyRobots }); }
   finally { await probe.stop(); }
 }
 function recordPreflight(attempt: UpgradeAttempt, input: { work: string; originalStamp: string; inventory: ReturnType<typeof publicInventory>; after: SeoSnapshot; baseline: SeoSnapshot; rehearsal: any }) {
@@ -88,6 +88,7 @@ export async function prepareUpgrade(attempt: UpgradeAttempt) {
   const baseline: SeoSnapshot = cached?.before ?? await captureSeo({
     origin,
     freshRobots: !!routing?.proxyOrigin,
+    backendOrigin: installation.sites[id]?.proxyOrigin ? backend : undefined,
     routes: routes.map(route => ({ prefix: route.prefix, origin })),
     domain: inventory.domain,
     paths: unchangedRendering ? criticalPaths : paths,

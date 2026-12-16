@@ -12,9 +12,10 @@ export interface SeoPage{
  schema?:string;headings?:string[];content?:string;textSample?:string;links?:string[];images?:string[];
 }
 export interface DynamicRedirect{status:number;targets:string[]}
-export interface SeoSnapshot{version:1;domain:string;createdAt:string;pages:Record<string,SeoPage>;sitemaps:Record<string,{status:number;urls:string[]}>;robots:{status:number;text:string};resources:Record<string,number>;resourcePaths?:Record<string,string[]>;resourceErrors?:Record<string,string>;dynamicRedirects?:Record<string,DynamicRedirect>}
+export interface ProxyRobots { mode: 'append' | 'replace'; value: string }
+export interface SeoSnapshot{version:1;domain:string;createdAt:string;pages:Record<string,SeoPage>;sitemaps:Record<string,{status:number;urls:string[]}>;robots:{status:number;text:string};resources:Record<string,number>;resourcePaths?:Record<string,string[]>;resourceErrors?:Record<string,string>;dynamicRedirects?:Record<string,DynamicRedirect>;proxyRobots?:Record<string,ProxyRobots>}
 export interface SeoDifference{path:string;field:string;before:unknown;after:unknown}
-export interface ProbeOptions{origin:string;domain:string;headers?:Record<string,string>;routes?:{prefix:string;origin:string}[];paths:string[];redirects?:string[];dynamicRedirects?:Record<string,DynamicRedirect>;maxUrls?:number;concurrency?:number;seed?:SeoSnapshot;discovery?:'full'|'selected';signal?:AbortSignal;freshRobots?:boolean}
+export interface ProbeOptions{origin:string;domain:string;headers?:Record<string,string>;routes?:{prefix:string;origin:string}[];paths:string[];redirects?:string[];dynamicRedirects?:Record<string,DynamicRedirect>;maxUrls?:number;concurrency?:number;seed?:SeoSnapshot;discovery?:'full'|'selected';signal?:AbortSignal;freshRobots?:boolean;backendOrigin?:string;proxyRobots?:Record<string,ProxyRobots>}
 function localPath(value:string,domain:string){try{const url=new URL(value,domain);if(url.origin!==new URL(domain).origin)return null;url.hash='';url.searchParams.sort();return url.pathname+url.search;}catch{return null;}}
 function logicalUrl(value:string,domain:string){try{return new URL(value,domain).href.replace(/\/_site\/[\w-]+\//g,'/_site/{build}/');}catch{return value;}}
 export function upgradeProbePath(stamp:string,target:string,build?:string){return '/__weava_upgrade_missing_'+digest([stamp,target,build??null]).slice(0,32);}
@@ -58,11 +59,11 @@ export async function captureSeo(options:ProbeOptions):Promise<SeoSnapshot>{
  const snapshot:SeoSnapshot={version:1,domain,createdAt:new Date().toISOString(),pages:{},sitemaps:{},robots:{status:404,text:''},resources:{},resourcePaths:{},resourceErrors:{},dynamicRedirects:options.dynamicRedirects??{}};
  const kinds:Record<string,string>={};
  const routes=[...(options.routes??[])].sort((a,b)=>b.prefix.length-a.prefix.length);
- const request=async(path:string,method='GET',extraHeaders:Record<string,string>={})=>{
+ const request=async(path:string,method='GET',extraHeaders:Record<string,string>={},originOverride?:string)=>{
   if(!path.startsWith('/')||path.startsWith('//')||path.includes('\\'))throw new Error('SEO 检查路径无效。');
   const route=routes.find(route=>new URL(path,options.domain).pathname.startsWith(route.prefix));
   for(let attempt=0;;attempt++){
-   const response=await fetch(new URL(path,route?.origin??options.origin),{method,redirect:'manual',headers:{Host:new URL(domain).host,'X-Forwarded-Proto':new URL(domain).protocol.slice(0,-1),'User-Agent':'WeavaUpgradeCheck',...(!route||route.origin===options.origin?options.headers:{}),...extraHeaders},signal:AbortSignal.any([AbortSignal.timeout(20000),...(options.signal?[options.signal]:[])])});
+   const response=await fetch(new URL(path,originOverride??route?.origin??options.origin),{method,redirect:'manual',headers:{Host:new URL(domain).host,'X-Forwarded-Proto':new URL(domain).protocol.slice(0,-1),'User-Agent':'WeavaUpgradeCheck',...(!route||route.origin===options.origin?options.headers:{}),...extraHeaders},signal:AbortSignal.any([AbortSignal.timeout(20000),...(options.signal?[options.signal]:[])])});
    // A resource may depend on an upstream redirect. Retry transient failures,
    // while still reporting a persistently unavailable resource as a regression.
    if(method!=='HEAD'||response.status<500||attempt>=2)return response;
@@ -98,7 +99,25 @@ export async function captureSeo(options:ProbeOptions):Promise<SeoSnapshot>{
    const staticPath=routes.some(route=>new URL(path,options.domain).pathname.startsWith(route.prefix));
    let response=staticPath?await resourceRequest(path,true):await request(path);
    if(staticPath&&response.status===200&&response.headers.get('content-type')?.includes('html')){await response.body?.cancel();response=await request(path);}
-   let text='';if(response.headers.get('content-type')?.includes('html'))text=await readBounded(response,4*1024*1024);else await response.body?.cancel();const result=analyzePage(text,response.status,response.headers,domain,path);
+   let text='';if(response.headers.get('content-type')?.includes('html'))text=await readBounded(response,4*1024*1024);else await response.body?.cancel();const pageHeaders=new Headers(response.headers);
+   // Separate proxy-added indexing directives from the old application's headers.
+   // The candidate rehearses the same proxy policy; activation still checks the public URL.
+   if(options.backendOrigin&&!staticPath&&response.status===200&&pageHeaders.get('content-type')?.includes('html')){
+    const backend=await request(path,'HEAD',{},options.backendOrigin);
+    try{
+     if(backend.status!==response.status)throw new Error('公开代理与后端状态不一致：'+path);
+     const front=pageHeaders.get('x-robots-tag')??'',direct=backend.headers.get('x-robots-tag')??'';
+     const tokens=(value:string)=>sorted(value.toLowerCase().split(',').map(clean).filter(Boolean));
+     const frontTokens=tokens(front),directTokens=tokens(direct);
+     if(JSON.stringify(frontTokens)!==JSON.stringify(directTokens)){
+      const append=directTokens.every(token=>frontTokens.includes(token));
+      (snapshot.proxyRobots??={})[path]={mode:append?'append':'replace',value:append?frontTokens.filter(token=>!directTokens.includes(token)).join(','):front};
+     }
+    }finally{await backend.body?.cancel();}
+   }
+   const proxy=options.proxyRobots?.[path];
+   if(proxy){const value=proxy.mode==='append'?[pageHeaders.get('x-robots-tag'),proxy.value].filter(Boolean).join(','):proxy.value;if(value)pageHeaders.set('x-robots-tag',value);else pageHeaders.delete('x-robots-tag');}
+   const result=analyzePage(text,response.status,pageHeaders,domain,path);
    const dynamic=options.dynamicRedirects?.[path];if(dynamic&&result.page.status===dynamic.status&&dynamic.targets.includes(result.page.location??''))result.page.location='dynamic:'+path;
    snapshot.pages[path]=result.page;if(options.discovery!=='selected')result.discover.forEach(enqueue);result.resources.forEach(path=>resources.add(path));Object.assign(kinds,result.resourceKinds);
   }));}

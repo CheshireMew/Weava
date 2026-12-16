@@ -15,6 +15,26 @@ const domain='https://blog.example';
 const html=(extra='')=>`<!doctype html><html><head><title>文章</title><meta name="description" content="摘要"><link rel="canonical" href="${domain}/post/"><meta name="robots" content="index,follow"><script type="application/ld+json">{"@type":"Article","headline":"文章"}</script>${extra}</head><body><main><h1>文章</h1><article>原始正文</article><a href="?page=2">下一页</a><img src="/media/cover.png"></main><section id="comments">会变化的评论</section></body></html>`;
 function snapshot(value:string){return {version:1,domain,createdAt:'now',pages:{'/post/':analyzePage(value,200,new Headers({'content-type':'text/html'}),domain,'/post/').page},sitemaps:{'/sitemap.xml':{status:200,urls:[domain+'/post/']}},robots:{status:200,text:'User-agent: *\nDisallow: /admin/'},resources:{'/media/cover.png':200}} as SeoSnapshot;}
 describe('SEO protection during upgrades',()=>{
+ it.each(['append','replace'] as const)('rehearses %s proxy robots headers while detecting changed page indexing',async mode=>{
+  let noindex=false;
+  const body=()=>'<html><head><title>Page</title><meta name="robots" content="'+(noindex?'noindex':'index')+',follow"></head><main><h1>Page</h1></main></html>';
+  const handler=(proxy:boolean)=>(req:any,res:any)=>{
+   if(req.url!=='/'){res.writeHead(404);return res.end();}
+   res.setHeader('content-type','text/html');
+   if(proxy)res.setHeader('x-robots-tag','max-image-preview:large');
+   else if(mode==='replace')res.setHeader('x-robots-tag','nosnippet');
+   res.end(body());
+  };
+  const front=createServer(handler(true)),backend=createServer(handler(false));await listenHttp(front);await listenHttp(backend);
+  const origin='http://127.0.0.1:'+(front.address() as any).port,backendOrigin='http://127.0.0.1:'+(backend.address() as any).port;
+  try{
+   const before=await captureSeo({origin,backendOrigin,domain,paths:['/']});
+   expect(before.proxyRobots?.['/']).toEqual({mode,value:'max-image-preview:large'});
+   const options={origin:backendOrigin,domain,paths:['/'],proxyRobots:before.proxyRobots};
+   expect(compareSeo(before,await captureSeo(options)).passed).toBe(true);
+   noindex=true;expect(compareSeo(before,await captureSeo(options)).differences).toContainEqual(expect.objectContaining({path:'/',field:'robots'}));
+  }finally{await new Promise<void>(r=>front.close(()=>r()));await new Promise<void>(r=>backend.close(()=>r()));}
+ });
  it('rejects a stylesheet served as a successful HTML fallback',async()=>{
   const server=createServer((req,res)=>{if(req.url==='/robots.txt'||req.url==='/sitemap.xml'){res.writeHead(404);return res.end();}res.setHeader('Content-Type','text/html');res.end(req.url==='/'?'<html><link rel="stylesheet" href="/missing.css"><main>Home</main></html>':'<html>Not found</html>');});await listenHttp(server);try{const after=await captureSeo({origin:'http://127.0.0.1:'+(server.address() as any).port,domain,paths:[]});expect(after.resources['/missing.css']).toBe(200);expect(compareSeo({...after,resourceErrors:{}},after).differences).toEqual([expect.objectContaining({field:'resource-type',path:'/missing.css'})]);}finally{await new Promise<void>(r=>server.close(()=>r()));}
  });

@@ -64,7 +64,7 @@ writeProgramManifest(output,join(root,'node_modules'));
 verifyProgram(output);
 // The CLI also exposes offline migration commands. Their imports must resolve
 // from frozen dependencies before the program is eligible for selection.
-const smoke=spawnSync(process.execPath,[join(runtimeOutput,'weava.mjs'),'--help'],{cwd:output,windowsHide:true,encoding:'utf8',env:{...process.env,WEAVA_FRAMEWORK:root}});
+const smoke=spawnSync(process.execPath,[join(runtimeOutput,'weava.mjs'),'--help'],{cwd:output,windowsHide:true,encoding:'utf8',env:{...process.env,WEAVA_FRAMEWORK:root,WEAVA_DELEGATED:'1'}});
 if(smoke.error)throw smoke.error;
 if(smoke.status!==0)throw new Error('独立 CLI 启动检查失败：'+smoke.stderr);
 
