@@ -1,4 +1,4 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {createServer} from 'node:http';
 import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -145,8 +145,13 @@ describe('SEO protection during upgrades',()=>{
    if(request.url?.startsWith('/media/'))return response.end('image');
    response.setHeader('content-type','text/html');response.end(html());
   });await listenHttp(server);
-  try{const origin='http://127.0.0.1:'+(server.address() as any).port,result=await captureSeo({origin,domain,paths:['/post/'],redirects:['/old/']});expect(result.pages['/post/?page=2'].status).toBe(200);expect(result.pages['/old/'].status).toBe(301);expect(visited.has('/media/cover.png')).toBe(true);await expect(captureSeo({origin,domain,paths:[],headers:{Cookie:'owner'}})).rejects.toThrow(/匿名/);}
-  finally{await new Promise<void>(r=>server.close(()=>r()));}
+  const original=globalThis.fetch;let attempts=0;
+  const requests=vi.spyOn(globalThis,'fetch').mockImplementation((input,init)=>{
+   if(new URL(String(input)).pathname==='/post/'&&++attempts===1)return Promise.reject(new DOMException('Transient network timeout','TimeoutError'));
+   return original(input,init);
+  });
+  try{const origin='http://127.0.0.1:'+(server.address() as any).port,result=await captureSeo({origin,domain,paths:['/post/'],redirects:['/old/']});expect(attempts).toBeGreaterThanOrEqual(2);expect(result.pages['/post/?page=2'].status).toBe(200);expect(result.pages['/old/'].status).toBe(301);expect(visited.has('/media/cover.png')).toBe(true);await expect(captureSeo({origin,domain,paths:[],headers:{Cookie:'owner'}})).rejects.toThrow(/匿名/);}
+  finally{requests.mockRestore();await new Promise<void>(r=>server.close(()=>r()));}
  });
  it('prepares an online database snapshot and rejects changed authored or extension state without tracking ordinary visits',async()=>{
   const root=join(base,'snapshot-'+randomUUID()),site=new Site(join(root,'site')),home=join(root,'installation');mkdirSync(home,{recursive:true});

@@ -63,7 +63,13 @@ export async function captureSeo(options:ProbeOptions):Promise<SeoSnapshot>{
   if(!path.startsWith('/')||path.startsWith('//')||path.includes('\\'))throw new Error('SEO 检查路径无效。');
   const route=routes.find(route=>new URL(path,options.domain).pathname.startsWith(route.prefix));
   for(let attempt=0;;attempt++){
-   const response=await fetch(new URL(path,originOverride??route?.origin??options.origin),{method,redirect:'manual',headers:{Host:new URL(domain).host,'X-Forwarded-Proto':new URL(domain).protocol.slice(0,-1),'User-Agent':'WeavaUpgradeCheck',...(!route||route.origin===options.origin?options.headers:{}),...extraHeaders},signal:AbortSignal.any([AbortSignal.timeout(20000),...(options.signal?[options.signal]:[])])});
+   const url=new URL(path,originOverride??route?.origin??options.origin);
+   let response:Response;
+   try{response=await fetch(url,{method,redirect:'manual',headers:{Host:new URL(domain).host,'X-Forwarded-Proto':new URL(domain).protocol.slice(0,-1),'User-Agent':'WeavaUpgradeCheck',...(!route||route.origin===options.origin?options.headers:{}),...extraHeaders},signal:AbortSignal.any([AbortSignal.timeout(20000),...(options.signal?[options.signal]:[])])});}
+   catch(error){
+    if(options.signal?.aborted||attempt>=2)throw new Error('SEO 检查请求失败：'+method+' '+url.href+'；'+(error instanceof Error?error.message:String(error)),{cause:error});
+    await new Promise(resolve=>setTimeout(resolve,200*(attempt+1)));continue;
+   }
    // A resource may depend on an upstream redirect. Retry transient failures,
    // while still reporting a persistently unavailable resource as a regression.
    if(method!=='HEAD'||response.status<500||attempt>=2)return response;
