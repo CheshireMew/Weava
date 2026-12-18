@@ -2,7 +2,7 @@ import { saveTerm, ensureTerm } from './taxonomy.ts';
 
 import { webUrl } from './seo.ts';
 import type { Term } from '@weava/contracts';
-import { WeavaError, type Settings, siteSeoSchema, advertisementsSchema, referralLinksSchema } from '@weava/contracts';
+import { WeavaError, type Settings, siteSeoSchema, advertisementsSchema, referralLinksSchema, normalizeContentUrl, safeContentUrl } from '@weava/contracts';
 import type { Site } from './site.ts';
 import { siteInfoSchema } from '../../contracts/src/site-info.ts';
 import { sidebarSchema } from '../../contracts/src/site-presentation.ts';
@@ -63,22 +63,17 @@ export class SiteSettings {
         if (item) webUrl(item, value.domain);
     }
     if (!value.name?.trim()) throw new WeavaError('请填写网站名称。');
-    const navigation = (items: Settings['navigation'], depth = 0) => {
+    const navigation = (items: Settings['navigation'], depth = 0): Settings['navigation'] => {
       if (!Array.isArray(items) || depth > 5) throw new WeavaError('导航层级最多为六层。');
-      for (const item of items) {
+      return items.map(item => {
         if (!item.label?.trim() || typeof item.url !== 'string')
           throw new WeavaError('导航文字或网址无效。');
-        try {
-          const url = new URL(item.url, value.domain);
-          if (!['http:', 'https:', 'mailto:', 'tel:', 'entry:'].includes(url.protocol))
-            throw new Error();
-        } catch {
-          throw new WeavaError('导航网址无效：' + item.label);
-        }
-        if (item.children) navigation(item.children, depth + 1);
-      }
+        const url = normalizeContentUrl(item.url);
+        if (!safeContentUrl(url)) throw new WeavaError('导航网址无效：' + item.label);
+        return {...item,url,...(item.children ? {children:navigation(item.children,depth+1)} : {})};
+      });
     };
-    navigation(value.navigation);
+    value = {...value,navigation:navigation(value.navigation)};
     try {
       new URL(value.domain);
       new Intl.DateTimeFormat(value.language, { timeZone: value.timezone });

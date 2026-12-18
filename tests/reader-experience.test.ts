@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { readFileSync } from 'node:fs';
 import { load } from 'cheerio';
 import { enhancePublicHtml } from '../packages/core/src/public-enhancements.ts';
-import { renderNavigation } from '../packages/core/src/render-links.ts';
+import { renderNavigation, resolveContentLinks } from '../packages/core/src/render-links.ts';
 import { siteDictionary } from '@weava/contracts';
 import { responsiveImages } from '../packages/core/src/media-display.ts';
 
@@ -20,6 +20,13 @@ function reader(html: string, theme = 'default') {
   return window;
 }
 
+it.each(['<article data-article-body>', '<nav>'])('completes cached public links inside %s without requiring an article to be republished', open => {
+  const close = open.startsWith('<article') ? '</article>' : '</nav>';
+  const html = '<html><body>' + open + '<a href="www.bilibili.com/video/BV1nzUYzvEFN">原视频</a><a href="http://example.com/a">HTTP</a><a href="/guide/#part">站内</a>' + close + '</body></html>';
+  const $ = load(enhancePublicHtml(html,{language:'zh-CN'}));
+  expect($('a').map((_i,node)=>$(node).attr('href')).get()).toEqual(['https://www.bilibili.com/video/BV1nzUYzvEFN','http://example.com/a','/guide/#part']);
+});
+
 it('provides shared assets once and in dependency order to custom HTML without a theme-owned script list', () => {
   const input = '<html><head><link rel="canonical" href="https://site.test/article/"></head><body><main><article data-article-body><div class="code-block"><button data-copy-code></button><pre></pre></div><button data-article-action="share">Share</button></article></main><script src="/weava-article.js" defer></script></body></html>';
   const html = enhancePublicHtml(input, {language:'en'}), $ = load(html);
@@ -28,6 +35,30 @@ it('provides shared assets once and in dependency order to custom HTML without a
   expect(JSON.parse($('#weava-i18n').text())['编辑']).toBe('Edit');
   expect(enhancePublicHtml(html, {language:'en'})).toBe(html);
   expect($('link[href="/weava-ui.css"]')).toHaveLength(1);
+});
+
+it.each([
+  ['<button data-weava-menu aria-controls="nav">菜单</button><nav id="nav"></nav>', '/weava-ui.js'],
+  ['<details data-library-catalog><summary>主题</summary></details>', '/weava-library.js'],
+  ['<details data-library-toc><summary>目录</summary></details>', '/weava-library.js'],
+  ['<aside data-toc><button data-toc-toggle>目录</button></aside>', '/weava-article.js'],
+  ['<button data-zoom="/image.png"><img src="/image.png"></button>', '/weava-ui.js'],
+])('loads standalone reader controls for %s without requiring unrelated article markup', (body, script) => {
+  const $ = load(enhancePublicHtml('<html><body>' + body + '</body></html>',{language:'zh-CN'}));
+  const scripts = $('script[src]').map((_i,node)=>$(node).attr('src')).get();
+  expect(scripts).toContain(script);expect(scripts.filter(src=>src==='/weava-ui.js')).toHaveLength(1);
+});
+
+it('replaces versioned shared scripts once while preserving third-party scripts', () => {
+  const html='<html><body><article data-article-body><button data-article-action="share">分享</button></article><script src="/weava-ui.js?v=old"></script><script src="/weava-article.js?v=old#cache"></script><script src="https://cdn.test/weava-article.js?v=other"></script></body></html>';
+  const $=load(enhancePublicHtml(html,{language:'zh-CN'}));
+  expect($('script[src]').map((_i,node)=>$(node).attr('src')).get()).toEqual(['https://cdn.test/weava-article.js?v=other','/weava-ui.js','/weava-article-copy.js','/weava-article.js']);
+});
+
+it('retains link text for a malformed content reference and reports a useful publication error', () => {
+  const html='<p><a href="entry:bad%"><strong>关联文字</strong></a></p>',release={entries:[]} as any;
+  expect(resolveContentLinks(html,release)).toBe('<p><strong>关联文字</strong></p>');
+  expect(()=>resolveContentLinks(html,release,true)).toThrow('关联内容地址编码无效');
 });
 
 it('keeps embedded previews unchanged and standalone previews limited to local code copying', () => {

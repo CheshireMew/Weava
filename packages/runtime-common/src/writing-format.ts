@@ -1,4 +1,5 @@
 import { escapeHtml } from './html.ts';
+import {normalizeContentUrl} from '@weava/contracts';
 /** Portable writing styles shared by the editor, Markdown and published pages. */
 export const textColors = {
   accent: { label: '主题色', value: '#d63d0b' },
@@ -25,7 +26,7 @@ export const markdownDestination = (text: string) =>
 /** Selected source may contain intentional emphasis; titles and metadata are plain text. */
 export function markdownLink(text: string, url: string, formatted = false) {
   const label = formatted ? text.replace(/[\\\[\]]/g, '\\$&') : markdownLabel(text);
-  return '[' + label + '](' + markdownDestination(url) + ')';
+  return '[' + label + '](' + markdownDestination(normalizeContentUrl(url)) + ')';
 }
 export interface MarkdownMedia {
   kind: 'image' | 'video' | 'audio' | 'file';

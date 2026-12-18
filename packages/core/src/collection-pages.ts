@@ -3,14 +3,24 @@ import { isNoteType, type Block, type Entry, type Release } from '@weava/contrac
 export const paginatedCollection = (block: Block) => block.type === 'collection' && block.props.presentation === 'catalog' && block.props.pagination !== false;
 
 /** Older newsletter archives carried their list in the theme rather than authored blocks. */
-export function implicitArchive(entry: Entry, release: Release) {
+function defaultArchiveLayout(entry: Entry, release: Release) {
   const layout=release.layouts?.find(layout=>layout.id===entry.template);
-  const defaultLayout=!layout||(layout.blocks.length===1&&layout.blocks[0].type==='entry-body');
-  return defaultLayout && entry.template === 'newsletter-archive' && !entry.blocks.length && entry.document.format === 'markdown' && !entry.document.source.trim();
+  return !layout||(layout.blocks.length===1&&layout.blocks[0].type==='entry-body');
+}
+export function implicitArchive(entry: Entry, release: Release) {
+  return defaultArchiveLayout(entry,release) && entry.template === 'newsletter-archive' && !entry.blocks.length && entry.document.format === 'markdown' && !entry.document.source.trim();
 }
 export function archiveCollection(release: Release): Block {
   const noteTypes = new Set(release.types.filter(isNoteType).map(type => type.id));
   return {id:'archive-posts',type:'collection',props:{presentation:'catalog',pagination:true,limit:24,filters:'hide',ids:release.entries.filter(entry=>entry.kind==='content'&&!noteTypes.has(entry.type)).map(entry=>entry.id)}};
+}
+/** Only the legacy feed uses theme-owned markup; authored content keeps its layout. */
+export function newsletterArchiveList(entry: Entry, release: Release): Block | undefined {
+  if (entry.template !== 'newsletter-archive' || !defaultArchiveLayout(entry,release)) return;
+  if (implicitArchive(entry,release)) return archiveCollection(release);
+  const list = entry.blocks.length === 1 ? entry.blocks[0]
+    : entry.blocks.length === 2 && entry.blocks[0].type === 'entry-heading' ? entry.blocks[1] : undefined;
+  if (list && ['cards','content-list'].includes(list.type)) return list;
 }
 export function pageCollections(entry: Entry, release: Release) {
   const found: Block[] = [], visited = new Set<string>();

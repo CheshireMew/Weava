@@ -6,7 +6,7 @@ import { notesPath, notesTimeline } from './notes.ts';
 import { newsletterCatalog } from './newsletter.ts';
 import { wordpressArchivePage } from './wordpress-archives.ts';
 import {publishedHasBlocks} from './release-reader.ts';
-import { paginatedCollection, archiveCollection, implicitArchive } from './collection-pages.ts';
+import { paginatedCollection, newsletterArchiveList } from './collection-pages.ts';
 
 /** The same visible lists define both HTTP bounds and canonical query parameters. */
 export function publicPagination(entry: Entry | undefined, release: Release) {
@@ -14,8 +14,9 @@ export function publicPagination(entry: Entry | undefined, release: Release) {
   if (!entry) return lists;
   const template = layoutFor(entry, release), visited = new Set<string>();
   const notes = entry.kind === 'page' && entry.path === notesPath(release);
-  const newsletter = release.settings.theme === 'newsletter' && template.id === 'newsletter-archive' && !entry.blocks.some(block=>block.type==='collection');
-  if (notes || newsletter) lists.push({ key: 'page', mode: notes ? 'notes' : 'newsletter', ...(newsletter&&implicitArchive(entry,release)?{block:archiveCollection(release)}:{}) });
+  const archive = release.settings.theme === 'newsletter' ? newsletterArchiveList(entry,release) : undefined;
+  const newsletter = !!archive;
+  if (notes || newsletter) lists.push({ key: 'page', mode: notes ? 'notes' : 'newsletter', ...(newsletter?{block:archive}:{}) });
   const visit = (blocks: Block[]) => {
     for (const block of blocks) {
       const collection = paginatedCollection(block);
@@ -47,8 +48,7 @@ export function validatePagePagination(entry: Entry | undefined, release: Releas
     let pages: number;
     if (list.mode === 'notes') pages = Math.ceil(notesTimeline(release).length / 20);
     else if (list.mode === 'newsletter') {
-      const block = entry.blocks.find(item => ['cards', 'content-list'].includes(item.type));
-      const props = block?.props ?? {};
+      const props = list.block?.props ?? {};
       pages = Math.ceil(selectEntries(newsletterCatalog(release).posts, { kind: 'content', type: props.contentType,
         author: props.author, category: props.category, tag: props.tag, query: props.query, fields: props.fields }, release.types, release.terms).length / Math.min(100, Number(props.limit) || 24));
     } else if (list.block?.type === 'collection') pages = collectionPage(release, list.block, url).pages;

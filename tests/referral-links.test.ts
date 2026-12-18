@@ -24,6 +24,16 @@ it('adds configured codes to existing and future links without changing content 
   expect(referralUrl('https://accounts.exchange.example/signup', rules)).toContain('ref=OWNER');
 });
 
+it('qualifies incomplete external links before matching invitation rules', () => {
+  for(const input of ['www.exchange.example/register?lang=zh#steps','exchange.example/register?lang=zh#steps','https:/exchange.example/register?lang=zh#steps']) {
+    const result=referralUrl(input,rules,'https://my-site.example/');
+    const url=new URL(result);expect(url.hostname.replace(/^www\./,'')).toBe('exchange.example');
+    expect(url.searchParams.get('ref')).toBe('OWNER');expect(url.searchParams.get('lang')).toBe('zh');expect(url.hash).toBe('#steps');
+    const $=load(applyReferralLinks('<a href="'+input+'">注册链接</a>',rules,'https://my-site.example/'));
+    expect($('a').attr('href')).toBe(result);expect($('a').attr('rel')).toContain('sponsored');
+  }
+});
+
 it('uses the most specific website and leaves unrelated, local, data and download URLs unchanged', () => {
   expect(referralUrl('https://wallet.exchange.example/help', rules)).toBe('https://wallet.exchange.example/help?invite=WALLET');
   for (const input of ['https://exchange.example.evil.test/', 'https://other.example/', '/page/', '#section', 'mailto:owner@exchange.example', 'https://exchange.example/api/orders', 'https://exchange.example/bapi/market', 'https://fapi.exchange.example/fapi/v1/exchangeInfo', 'https://api.exchange.example/', 'https://exchange.example/sapi/v1/account', 'https://exchange.example/app.apk', 'https://exchange.example/file.pdf', 'https://exchange.example/download?X-Amz-Signature=secret'])

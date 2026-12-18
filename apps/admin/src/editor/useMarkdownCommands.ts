@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import {normalizeContentUrl, safeContentUrl} from '@weava/contracts';
 import { useSelectors, type SelectedMedia } from '../Selectors.tsx';
 import {
   escapeWritingHtml,
@@ -131,6 +132,8 @@ export function useMarkdownCommands(
   }
   function insertLink(address: string, title = '链接文字') {
     if (!link || !address.trim()) return;
+    address = normalizeContentUrl(address);
+    if (!safeContentUrl(address, link.kind === 'video')) {options.onError('链接地址无效，请检查网址。'); return;}
     const selected = editing.source().slice(link.selection.start, link.selection.end);
     if (link.kind === 'video')
       editing.insertBlock(markdownMedia({ kind: 'video', url: address.trim() }), link.selection);

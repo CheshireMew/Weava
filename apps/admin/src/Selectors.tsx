@@ -1,5 +1,5 @@
 import type { FieldDefinition } from '@weava/contracts';
-import { mediaKind } from '@weava/contracts';
+import { mediaKind, normalizeContentUrl, safeContentUrl } from '@weava/contracts';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Dialog } from './Dialog.tsx';
 import { allowFileDrop, clipboardImages, hasDroppedFiles } from './file-drop.tsx';
@@ -293,8 +293,8 @@ export function SelectorsProvider({ children }: { children: ReactNode }) {
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
-                  const url = address.trim();
-                  if (!/^https?:\/\//i.test(url) && !/^\/(?!\/)/.test(url)) {
+                  const url = normalizeContentUrl(address);
+                  if (!safeContentUrl(url, true) || !/^https?:\/\//i.test(url) && !/^\/(?!\/)/.test(url)) {
                     setAddressError('请填写完整的网址，或以 / 开头的站内地址。');
                     return;
                   }

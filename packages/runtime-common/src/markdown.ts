@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it';
 import footnote from 'markdown-it-footnote';
+import {normalizeContentUrl} from '@weava/contracts';
 
 const isCjkPunctuation = (character: string) => /\p{P}/u.test(character) && /[\u3001-\u303f\uff01-\uff65‘’“”…—]/u.test(character);
 
@@ -14,6 +15,8 @@ export function markdownFootnotes(env: any): MarkdownFootnote[] {
 /** One syntax parser for published HTML and the visual Markdown editor. */
 export function createMarkdownParser() {
   const parser = new MarkdownIt({html: true, linkify: false, typographer: false}).use(footnote);
+  const normalizeLink = parser.normalizeLink.bind(parser);
+  parser.normalizeLink = url => normalizeLink(normalizeContentUrl(url));
   // Relax punctuation boundaries for **bold** in Chinese prose. Keep the
   // normal delimiter pairing, nesting, escapes and code handling, and scope
   // the change to this parser rather than MarkdownIt's shared State prototype.

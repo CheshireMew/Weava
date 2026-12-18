@@ -1,6 +1,20 @@
 import {expect,it} from 'vitest';
 import {Window} from 'happy-dom';
 import {readFileSync} from 'node:fs';
+import {renderArticleBody} from '../apps/web/src/themes/article-body.ts';
+import {addOwnerNavigation} from '../packages/core/src/owner-navigation.ts';
+
+it('keeps newsletter author, date and owner edit link inline without changing list dates',()=>{
+ const window=new Window(),document=window.document;
+ const html='<html><head></head><body class="newsletter" data-theme="newsletter"><main>'+renderArticleBody('<header class="article-heading"><h1>文章</h1><div class="meta">柴郡 · <time>2026年12月18日</time></div></header>')+'</main><article class="nl-card"><time>列表日期</time></article></body></html>';
+ document.write(addOwnerNavigation(html,{owner:true,adminPath:'/admin',label:'管理',entry:{id:'article',label:'编辑'}}));
+ document.head.innerHTML+='<style>'+readFileSync('apps/web/src/styles/site.css','utf8').replace(/^@import.*$/gm,'')+'\n'+readFileSync('apps/web/src/styles/newsletter.css','utf8')+'</style>';
+ try {
+  expect(window.getComputedStyle(document.querySelector('.meta time')!).display).toBe('inline');
+  expect(window.getComputedStyle(document.querySelector('.meta [data-weava-edit-entry]')!).display).toBe('inline-flex');
+  expect(window.getComputedStyle(document.querySelector('.nl-card time')!).display).toBe('block');
+ } finally {window.happyDOM.abort();}
+});
 
 it('keeps the default shell out of other themes without relying on a site-specific override',()=>{
  const window=new Window(),document=window.document;

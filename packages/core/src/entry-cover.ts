@@ -53,7 +53,7 @@ export function contentCover(entry: Entry | PublishedEntry): string {
 export function bodyContainsCover(entry: Entry | PublishedEntry, base: string): boolean {
   if (!entry.cover) return false;
   const normalize = (value: string) => {
-    try { const url = new URL(value, base); return decodeURI(url.origin + url.pathname); }
+    try { const url = new URL(value, base); url.hash = ''; return decodeURI(url.href); }
     catch { return value; }
   };
   const cover = normalize(entry.cover);

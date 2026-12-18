@@ -21,7 +21,7 @@ import NoteDetail from '../components/NoteDetail.astro';
 import { notesTimeline, notesPath, isNote } from '@weava/core/content';
 import SiteInfoLinks from '../components/SiteInfoLinks.astro';
 import '../styles/newsletter.css';
-import { newsletterCatalog, newsletterRanking } from '@weava/core/render';
+import { newsletterCatalog, newsletterRanking, newsletterArchiveList } from '@weava/core/render';
 import { supportsDiscussion } from '@weava/contracts';
 
 interface Props {
@@ -67,8 +67,8 @@ const showAdvertisements=!isNotes&&!isNoteEntry;
 const timelinePage=paginate(isNotes?notesTimeline(release):[],isNotes?Number(Astro.url.searchParams.get('page')??1):1,20);
 const timelineLinks=pageLinks(timelinePage,Astro.url);
 const isSearch = Astro.url.pathname === '/search/';
-const listBlock = entry?.blocks.find((block) => block.type === 'content-list' || block.type === 'cards');
-const isListing = template === 'newsletter-archive' && !entry?.blocks.some(block=>block.type==='collection');
+const listBlock = entry ? newsletterArchiveList(entry,release) : undefined;
+const isListing = !!listBlock;
 const sort = Astro.url.searchParams.get('sort') === 'popular' ? 'popular' : 'latest';
 const ordered = sort === 'popular' ? popular : posts;
 const grid = sort === 'popular' ? popular.slice(0, 9) : posts.slice(5, 14);

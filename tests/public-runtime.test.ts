@@ -7,6 +7,7 @@ import {Site} from '../packages/core/src/site.ts';
 import {entrySchema} from '@weava/contracts';
 import {selectPublicPage} from '../packages/core/src/public-page-selection.ts';
 import {BusinessStore,websiteContext} from '../packages/core/src/site-sdk.ts';
+import {renderNavigation} from '../packages/core/src/render-links.ts';
 const runtime=vi.hoisted(()=>({site:undefined as unknown as Site,transform:vi.fn(async(html:string,_release:any)=>html)}));
 vi.mock('../apps/web/src/runtime.ts',()=>({get site(){return runtime.site;},siteExtension:Promise.resolve({route:async()=>null,transformHtml:runtime.transform}),features:['content'],analytics:{},maintenance:false,validating:false,ready:true,siteRenderer:Promise.resolve(null),contextFor:vi.fn()}));
 import {onRequest} from '../apps/web/src/middleware.ts';
@@ -19,6 +20,17 @@ beforeEach(()=>{
 });
 afterEach(()=>{runtime.site.close();vi.unstubAllEnvs();});
 const context=(path:string,headers?:HeadersInit)=>({request:new Request('https://audit.test'+path,{headers}),url:new URL('https://audit.test'+path),locals:{},clientAddress:'127.0.0.1',cookies:{get:()=>undefined}} as any);
+
+it('saves incomplete navigation links in a form the public renderer can actually use',()=>{
+ const row=runtime.site.settings(),navigation=[{label:'外站',url:'  www.example.com/help  ',children:[{label:'子站',url:'//docs.example.com/guide'}]},{label:'当前页',url:'/page/'}];
+ const saved=runtime.site.saveSettings({...row.value,navigation},row.revision);
+ expect(saved.value.navigation[0].url).toBe('https://www.example.com/help');
+ expect(saved.value.navigation[0].children?.[0].url).toBe('https://docs.example.com/guide');
+ const $=load(renderNavigation(navigation,'/page/',runtime.site.release()!));
+ expect($('a').map((_i,node)=>$(node).attr('href')).get()).toEqual(['https://www.example.com/help','https://docs.example.com/guide','/page/']);
+ expect($('a[aria-current="page"]').text()).toBe('当前页');
+ expect(navigation[0].url).toBe('  www.example.com/help  ');
+});
 it('pins the page, final transform and cached response to one release while a publication commits',async()=>{
   const ctx=context('/page/'),original=runtime.site.release()!;
   const response=await onRequest(ctx,async()=>{

@@ -12,6 +12,7 @@ export {
 export { entryCover } from '../entry-cover.ts';
 export { layoutFor, layouts, saveLayout } from '../layouts.ts';
 export { newsletterCatalog, newsletterRanking } from '../newsletter.ts';
+export { newsletterArchiveList } from '../collection-pages.ts';
 export {
   renderBlocks,
   renderEntryBody,

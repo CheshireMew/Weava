@@ -20,9 +20,36 @@ import {renderBlocks} from '../packages/core/src/render.ts';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {publicPagination,validatePagePagination} from '../packages/core/src/public-pagination.ts';
+import {newsletterArchiveList} from '../packages/core/src/collection-pages.ts';
 
 const content=(id:string,options:Record<string,any>={}):PublishedEntry=>({...entrySchema.parse({id,kind:'content',type:'resource',title:id,path:'/resources/'+id+'/',status:'published',publishedAt:'2026-01-01T00:00:00Z',fields:{platform:'Web'},...options}),html:'<p>正文</p>',revisionId:1,modifiedAt:'2026-01-01T00:00:00Z'});
 const release=():Release=>({id:'r',createdAt:'2026-01-01T00:00:00Z',label:'test',settings:{...defaultSettings,theme:'library'},types:[{id:'resource',label:'资料',pathPrefix:'/resources/',template:'article',fields:[{key:'platform',label:'平台',type:'select',options:['Web','Windows'],filterable:true}]}],entries:[content('first'),content('private',{visibility:'private'}),content('second',{publishedAt:'2026-02-01T00:00:00Z'})]});
+
+it('retains a distinct cover when an image endpoint selects different files through query parameters',()=>{
+ const r=release(),entry={...content('cover',{cover:'https://images.test/image?id=cover'}),html:'<img src="https://images.test/image?id=body">'};
+ expect(load(renderEntryTemplate(entry,r))('.article-heading img.cover').attr('src')).toBe(entry.cover);
+});
+
+it('uses authored nested archive collections and documents instead of replacing them with the newsletter feed',()=>{
+ const r=release();r.settings={...r.settings,theme:'newsletter'};r.entries=Array.from({length:30},(_,i)=>content('item-'+i));
+ const collection={id:'curated',type:'collection',props:{presentation:'catalog',pagination:true,limit:1,ids:['item-0']}};
+ const page=entrySchema.parse({id:'archive',kind:'page',title:'精选',path:'/archive/',template:'newsletter-archive',blocks:[{id:'columns',type:'columns',props:{columns:1},children:[collection]}]});
+ const lists=publicPagination(page,r);expect(lists).toHaveLength(1);expect(lists[0].block?.id).toBe('curated');expect(lists[0].mode).toBeUndefined();
+ expect(()=>validatePagePagination(page,r,new URL('https://example.test/archive/?page=2'))).toThrow('分页不存在');
+ const document={...page,blocks:[],document:{version:1 as const,format:'markdown' as const,source:'手写的归档说明。'}};
+ expect(publicPagination(document,r)).toEqual([]);expect(renderEntryTemplate(document,r)).toContain('手写的归档说明。');
+});
+
+it('preserves the imported newsletter archive heading and feed shape used by existing sites',()=>{
+ const r=release();r.settings={...r.settings,theme:'newsletter'};
+ const page=entrySchema.parse({id:'archive',kind:'page',title:'归档',path:'/archive/',template:'newsletter-archive',blocks:[{id:'heading',type:'entry-heading',props:{}},{id:'feed',type:'content-list',props:{contentType:'resource',limit:10}}]});
+ expect(newsletterArchiveList(page,r)?.id).toBe('feed');
+ expect(publicPagination(page,r)).toMatchObject([{mode:'newsletter',block:{id:'feed'}}]);
+ const custom={...r,layouts:[{id:'newsletter-archive',label:'自定义归档',kind:'template' as const,appliesTo:'page' as const,blocks:[{id:'intro',type:'richtext',props:{text:'模板说明'}},{id:'body',type:'entry-body',props:{}}]}]};
+ expect(newsletterArchiveList(page,custom)).toBeUndefined();
+ expect(renderEntryTemplate(page,custom)).toContain('模板说明');
+});
 it('summarizes authored text without catalogue controls or other entries',()=>{
  const r=release(),page=entrySchema.parse({id:'resources',kind:'page',title:'资源',path:'/resources/',blocks:[{id:'list',type:'collection',props:{presentation:'catalog'}}]});
  const summarize=(entry:typeof page)=>entrySummary(entry,renderBlocks(entry.blocks,r,entry),blocks=>renderBlocks(blocks,r,entry));

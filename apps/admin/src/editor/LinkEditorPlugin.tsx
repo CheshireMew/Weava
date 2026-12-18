@@ -6,6 +6,7 @@ import {$createTextNode, $getNearestNodeFromDOMNode, $getNodeByKey, $getSelectio
 import {api} from '../api.ts';
 import {useSelectors} from '../Selectors.tsx';
 import {usePopover} from '../usePopover.ts';
+import {normalizeContentUrl, safeContentUrl} from '@weava/contracts';
 
 export const OPEN_LINK_EDITOR_COMMAND = createCommand<void>('OPEN_LINK_EDITOR');
 
@@ -89,7 +90,7 @@ export function LinkEditorPlugin({onEdit, onError, entryId}: {onEdit: () => void
     }).catch(() => {if (mounted) setResolved({source: href, path: ''});});
     return () => {mounted = false;};
   }, [state?.href]);
-  const address = state?.href.startsWith('entry:') ? resolved?.source === state.href ? resolved.path : null : state?.href;
+  const address = state?.href.startsWith('entry:') ? resolved?.source === state.href ? resolved.path : null : state?.href ? normalizeContentUrl(state.href) : state?.href;
   useEffect(() => {
     if (state?.mode === 'edit' && state.href.startsWith('entry:') && address && !dirtyUrl.current) setUrl(address);
   }, [state?.mode, state?.href, address]);
@@ -106,6 +107,8 @@ export function LinkEditorPlugin({onEdit, onError, entryId}: {onEdit: () => void
   }
   function apply(href: string, title = href.trim()) {
     if (!state || !href.trim()) return;
+    href = normalizeContentUrl(href);
+    if (!safeContentUrl(href)) {onError('链接地址无效，请检查网址。'); return;}
     const saved = state;
     onEdit();
     editor.update(() => {

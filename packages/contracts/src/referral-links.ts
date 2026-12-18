@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import {normalizeContentUrl} from './urls.ts';
 
 export const referralLinkSchema = z.object({
   id: z.string().min(1).max(100),
@@ -36,7 +37,7 @@ export type ReferralLink = z.infer<typeof referralLinkSchema>;
 
 function targetUrl(input: string, siteUrl?: string) {
   try {
-    const url = new URL(input, siteUrl);
+    const url = new URL(normalizeContentUrl(input), siteUrl);
     if (!['http:', 'https:'].includes(url.protocol)) return null;
     if (siteUrl && url.origin === new URL(siteUrl).origin) return null;
     return url;

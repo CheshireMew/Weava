@@ -2,7 +2,7 @@ import {createMarkdownParser} from '../../runtime-common/src/markdown.ts';
 import sanitizeHtml from 'sanitize-html';
 import { load } from 'cheerio';
 import type { Document, FieldDefinition } from '@weava/contracts';
-import { fieldIssues, WeavaError } from '@weava/contracts';
+import { fieldIssues, normalizeContentUrl, WeavaError } from '@weava/contracts';
 import { createHash } from 'node:crypto';
 import { renderCode } from './code-blocks.ts';
 import { BoundedCache } from './cache.ts';
@@ -58,7 +58,7 @@ export function sanitize(html: string) {
       th: tableCell,
       a: (tag, attrs) => ({
         tagName: tag,
-        attribs: { ...attrs, ...(attrs.target === '_blank' ? { rel: 'noopener noreferrer' } : {}) },
+        attribs: { ...attrs, ...(attrs.href === undefined ? {} : {href: normalizeContentUrl(attrs.href)}), ...(attrs.target === '_blank' ? { rel: 'noopener noreferrer' } : {}) },
       }),
       iframe: (_tag, attrs) => ({
         tagName: 'iframe',

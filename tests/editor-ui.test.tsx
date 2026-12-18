@@ -143,7 +143,7 @@ it('inserts a link button, rich footnote and collapsible content from Markdown d
   await act(async () => root.render(<Harness/>)); await clickFormat('切换为 Markdown');
   const field = host.querySelector<HTMLTextAreaElement>('[aria-label="正文源码"]')!;
   field.setSelectionRange(0, 2); await clickFormat('链接按钮');
-  const fields = document.querySelectorAll<HTMLInputElement>('dialog input'); await input(fields[1], 'https://example.com/read');
+  const fields = document.querySelectorAll<HTMLInputElement>('dialog input'); await input(fields[1], 'example.com/read');
   await act(async () => document.querySelector('dialog form')!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})));
   field.setSelectionRange(field.value.length, field.value.length); await clickFormat('脚注');
   await act(async () => document.querySelector<HTMLButtonElement>('dialog [aria-label="切换为 Markdown"]')!.click());
@@ -153,6 +153,7 @@ it('inserts a link button, rich footnote and collapsible content from Markdown d
   await act(async () => document.querySelector('dialog form')!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})));
   await clickFormat('切换为富文本');
   expect(host.querySelector('.editor-details a.weava-link-button')?.textContent).toBe('正文'); expect(host.querySelector('[aria-label="编辑脚注 1"]')).not.toBeNull();
+  expect(host.querySelector('.editor-details a.weava-link-button')?.getAttribute('href')).toBe('https://example.com/read');
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="编辑脚注 1"]')!.click());
   expect(document.querySelector('dialog .editor-bold')?.textContent).toBe('来源说明');
   await act(async () => document.querySelector<HTMLButtonElement>('dialog [aria-label="切换为 Markdown"]')!.click());
@@ -432,7 +433,7 @@ it('inserts a Markdown link at the preserved selection while a dialog has focus'
   const field=host.querySelector('textarea')!;field.setSelectionRange(2,4);
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="链接"]')!.click());
   const input=document.querySelector<HTMLInputElement>('dialog [aria-label="链接地址"]')!;
-  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'https://example.com/a(b)');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'example.com/a(b)');input.dispatchEvent(new Event('input',{bubbles:true}));});
   await act(async()=>document.querySelector('dialog form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
   expect(field.value).toBe('保留[这个](https://example.com/a%28b%29)文字。');
   expect(document.querySelector('dialog')).toBeNull();
@@ -472,7 +473,7 @@ it('inspects, changes and removes an existing rich-text link while retaining its
   await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="修改链接"] button[aria-label="修改链接"], [aria-label="链接详情"] button[aria-label="修改链接"]')!.click());
   const input=document.querySelector<HTMLInputElement>('[aria-label="修改链接"] input')!;
   expect(input.value).toBe('https://example.com/old');
-  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'https://example.com/new');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'example.com/new');input.dispatchEvent(new Event('input',{bubbles:true}));});
   await act(async()=>document.querySelector('[aria-label="修改链接"] form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
   expect(host.querySelector('.visual-editor a')?.getAttribute('href')).toBe('https://example.com/new');
   expect(host.querySelector('.visual-editor a strong')?.textContent).toBe('链接文字');

@@ -24,11 +24,21 @@ beforeEach(()=>{
 });
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
 const click=async(label:string)=>act(async()=>{const button=[...host.querySelectorAll<HTMLButtonElement>('button')].find(node=>node.textContent===label);expect(button,label).toBeDefined();button!.click();});
-function Picker(){const selectors=useSelectors(),[selected,setSelected]=useState<SelectedMedia|null>(null);return <><button onClick={async()=>setSelected(await selectors.media('image'))}>选择图片</button><output>{selected?.id}</output></>;}
+function Picker(){const selectors=useSelectors(),[selected,setSelected]=useState<SelectedMedia|null>(null);return <><button onClick={async()=>setSelected(await selectors.media('image'))}>选择图片</button><output data-url={selected?.url}>{selected?.id}</output></>;}
 
 it('returns the same media identity for an existing file as for a newly uploaded file',async()=>{
  await act(async()=>root.render(<SelectorsProvider><Picker/></SelectorsProvider>));await click('选择图片');await click('replacement.png');
  expect(host.querySelector('output')?.textContent).toBe('replacement');
+});
+
+it('completes a pasted media domain and retains its query instead of rejecting a recognizable address',async()=>{
+ await act(async()=>root.render(<SelectorsProvider><Picker/></SelectorsProvider>));await click('选择图片');await click('粘贴网址');
+ const input=host.querySelector<HTMLInputElement>('[aria-label="媒体网址"]')!;
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'  www.images.example/photo.png?size=full  ');input.dispatchEvent(new Event('input',{bubbles:true}));});
+ await act(async()=>input.closest('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+ expect(host.querySelector('[aria-label="粘贴媒体网址"]')).toBeNull();
+ expect(host.querySelector('output')?.getAttribute('data-url')).toBe('https://www.images.example/photo.png?size=full');
+ expect(host.querySelector('.asset-dialog')).toBeNull();
 });
 it('replaces references using a stored media ID and excludes the original file and arbitrary URLs',async()=>{
  await act(async()=>root.render(<SelectorsProvider><MediaReplacement id="source" url="/media/source.png" onError={vi.fn()}/></SelectorsProvider>));

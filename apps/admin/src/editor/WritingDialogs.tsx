@@ -3,14 +3,19 @@ import {Dialog} from '../Dialog.tsx';
 import {LoadingState} from '../LoadingState.tsx';
 import {useSelectors} from '../Selectors.tsx';
 import {api} from '../api.ts';
-import type {WritingSnippet} from '@weava/contracts';
+import {normalizeContentUrl, safeContentUrl, type WritingSnippet} from '@weava/contracts';
 import {createPortal} from 'react-dom';
 const Editor = lazy(() => import('../Editor.tsx').then(module => ({default: module.Editor})));
 export type WritingInsert = 'button' | 'footnote' | 'details';
 export function WritingInsertDialog({kind, selected = '', onInsert, onClose}: {kind: WritingInsert; selected?: string; onInsert: (value: {title: string; url: string; source: string}) => void; onClose: () => void}) {
   const selectors = useSelectors(), [title, setTitle] = useState(kind === 'details' ? '展开补充内容' : selected), [url, setUrl] = useState(''), [source, setSource] = useState(''), [error, setError] = useState('');
   const label = {button: '插入链接按钮', footnote: '插入脚注', details: '插入折叠内容'}[kind];
-  return createPortal(<Dialog label={label} onClose={onClose}><form onSubmit={event => {event.preventDefault(); event.stopPropagation(); onInsert({title, url, source});}}>
+  return createPortal(<Dialog label={label} onClose={onClose}><form onSubmit={event => {
+    event.preventDefault(); event.stopPropagation();
+    const href = normalizeContentUrl(url);
+    if (kind === 'button' && (!href || !safeContentUrl(href))) {setError('链接地址无效，请检查网址。'); return;}
+    onInsert({title, url: href, source});
+  }}>
     <h2>{label}</h2>
     {kind !== 'footnote' && <label>{kind === 'button' ? '按钮文字' : '折叠标题'}<input data-autofocus required value={title} onChange={event => setTitle(event.target.value)}/></label>}
     {kind === 'button' && <label>网址<input required value={url} onChange={event => setUrl(event.target.value)} placeholder="https://…"/></label>}

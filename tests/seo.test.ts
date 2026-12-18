@@ -39,8 +39,12 @@ describe('search metadata and evidence publication', () => {
     expect(pageMetadata(undefined, release, new URL('https://example.test/search/?q=test')).robots).toBe('noindex,follow');
     expect(pageMetadata(item, release, new URL('https://example.test/list/'), { preview: true }).robots).toBe('noindex,nofollow');
     expect(pageMetadata(item, release, new URL('https://example.test/list/?items=2&items=3')).robots).toBe('noindex,follow');
-    const archive = { ...item, template: 'newsletter-archive', blocks: [] };
-    expect(pageMetadata(archive, { ...release, settings: { ...release.settings, theme: 'newsletter' } }, new URL('https://example.test/list/?page=2')).canonical).toBe('https://example.test/list/?page=2');
+    const authored = { ...item, template: 'newsletter-archive', blocks: [] };
+    expect(pageMetadata(authored, { ...release, settings: { ...release.settings, theme: 'newsletter' } }, new URL('https://example.test/list/?page=2')).canonical).toBe('https://example.test/list/');
+    const archive = { ...authored, document: {version:1 as const,format:'markdown' as const,source:''} };
+    expect(pageMetadata(archive, { ...release, settings: { ...release.settings, theme: 'newsletter' } }, new URL('https://example.test/list/?page=2')).canonical).toBe('https://example.test/list/page/2/');
+    const legacyFeed={...authored,blocks:[{id:'feed',type:'content-list',props:{}}]};
+    expect(pageMetadata(legacyFeed, { ...release, settings: { ...release.settings, theme: 'newsletter' } }, new URL('https://example.test/list/?page=2')).canonical).toBe('https://example.test/list/?page=2');
   });
   it('publishes typed semantics, visible FAQ and the same verified facts in HTML and JSON-LD', () => {
     const site = create(); site.saveType({ id: 'software', label: '软件', pathPrefix: '/software/', template: 'article', fields: [], schemaType: 'SoftwareApplication' }, null);

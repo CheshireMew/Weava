@@ -4,8 +4,73 @@ import {renderDocument, articleOutline} from '../packages/core/src/documents.ts'
 import {composeMetadata, type PageMetadata} from '../packages/core/src/seo.ts';
 import MarkdownIt from 'markdown-it';
 import {createMarkdownParser} from '../packages/runtime-common/src/markdown.ts';
+import {normalizeContentUrl, safeContentUrl} from '@weava/contracts';
 
 const render = (source: string) => load(renderDocument({version: 1, format: 'markdown', source}), null, false);
+
+it.each([
+  ['www.bilibili.com/video/BV1nzUYzvEFN', 'https://www.bilibili.com/video/BV1nzUYzvEFN'],
+  ['bilibili.com/video/BV1nzUYzvEFN?p=1&start=20#reply', 'https://bilibili.com/video/BV1nzUYzvEFN?p=1&start=20#reply'],
+  ['  www.example.com/a%20b  ', 'https://www.example.com/a%20b'],
+  ['//example.com/video', 'https://example.com/video'],
+  ['https:/example.com/video', 'https://example.com/video'],
+  ['http:example.com/video', 'http://example.com/video'],
+  ['https//example.com/video', 'https://example.com/video'],
+  ['http://example.com:8080/a?b=1#c', 'http://example.com:8080/a?b=1#c'],
+  ['HTTPS://example.com/a%20b', 'HTTPS://example.com/a%20b'],
+  ['example.com:8443/a b', 'https://example.com:8443/a%20b'],
+  ['例子.中国/文章', 'https://例子.中国/文章'],
+  ['name+tag@example.com', 'mailto:name+tag@example.com'],
+  ['mailto:name@example.com?subject=Hello', 'mailto:name@example.com?subject=Hello'],
+  ['tel:+861234567890', 'tel:+861234567890'],
+  ['entry:target#section', 'entry:target#section'],
+  ['/guide/lesson/?p=2#part', '/guide/lesson/?p=2#part'],
+  ['./example.com/lesson', './example.com/lesson'],
+  ['../lesson/', '../lesson/'],
+  ['guide/lesson/', 'guide/lesson/'],
+  ['chapter.html#part', 'chapter.html#part'],
+  ['notes.md', 'notes.md'],
+  ['download.pdf', 'download.pdf'],
+  ['photo.avif', 'photo.avif'],
+  ['video.webm', 'video.webm'],
+  ['main.ts', 'main.ts'],
+  ['component.tsx', 'component.tsx'],
+  ['script.cjs', 'script.cjs'],
+  ['helper.py', 'helper.py'],
+  ['config.yaml', 'config.yaml'],
+  ['#section', '#section'],
+  ['?page=2', '?page=2'],
+])('completes the link %s without changing its intended destination', (source, expected) => {
+  expect(normalizeContentUrl(source)).toBe(expected);
+  expect(normalizeContentUrl(expected)).toBe(expected);
+  expect(safeContentUrl(expected)).toBe(true);
+});
+
+it.each(['markdown', 'html', 'lexical'] as const)('completes external links in %s documents while retaining labels and local links', format => {
+  const href = 'www.bilibili.com/video/BV1nzUYzvEFN?start=20#reply';
+  const source = format === 'markdown' ? `[**原视频**](${href}) [站内](../guide/#part)`
+    : format === 'html' ? `<p><a href="${href}"><strong>原视频</strong></a> <a href="../guide/#part">站内</a></p>`
+    : {root:{type:'root',children:[{type:'paragraph',children:[{type:'link',url:href,children:[{type:'text',text:'原视频',format:1}]},{type:'link',url:'../guide/#part',children:[{type:'text',text:'站内'}]}]}]}};
+  const $ = load(renderDocument({version:1, format, source} as any),null,false);
+  expect($('a').first().attr('href')).toBe('https://' + href);
+  expect($('a strong').text()).toBe('原视频');
+  expect($('a').last().attr('href')).toBe('../guide/#part');
+});
+
+it('keeps literal links in code and rejects unsupported link protocols after completion', () => {
+  const $ = render('`www.example.com/a`\n\n```text\n[原视频](www.example.com/a)\n```\n\n[网页](https:/example.com/a)');
+  expect($('code').first().text()).toBe('www.example.com/a');
+  expect($('pre code').text()).toBe('[原视频](www.example.com/a)\n');
+  expect($('a').attr('href')).toBe('https://example.com/a');
+  for (const url of ['javascript:alert(1)', 'data:text/html,hi', 'https://', 'https://example.com\\wrong'])
+    expect(safeContentUrl(normalizeContentUrl(url))).toBe(false);
+});
+
+it('preserves relative media filenames when the shared Markdown parser normalizes destinations',()=>{
+  const $=render('![本地图片](photo.avif) ![外部图片](www.images.example/photo.avif) [源码](main.ts)');
+  expect($('img').map((_i,node)=>$(node).attr('src')).get()).toEqual(['photo.avif','https://www.images.example/photo.avif']);
+  expect($('a').attr('href')).toBe('main.ts');
+});
 
 it('renders headings, emphasis, escapes, hard breaks, reference links and nested lists', () => {
   const $ = render('# 一级\n\n## 二级\n\n### 三级\n\n#### 四级\n\n##### 五级\n\n###### 六级\n\n**加粗** *斜体* ~~删除~~ `行内 <tag>` \\*星号\\*\n\n第一行  \n第二行\n\n[参考][ref] <https://example.com/auto>\n\n[ref]: https://example.com/a_(b) "参考标题"\n\n3. 第三项\n   - 子项\n4. 第四项');
