@@ -16,12 +16,23 @@ export function AccountAccess({token,onComplete,onCancel}:{token:string;onComple
   const [grant,setGrant]=useState<z.infer<typeof accountAccessResult>|null>(null),[error,setError]=useState('');
   const [username,setUsername]=useState(''),[password,setPassword]=useState(''),[repeat,setRepeat]=useState(''),[busy,setBusy]=useState(false);
   const cooldown=useAuthCooldown();
+  const [attempt,retry]=useState(0),[retryable,setRetryable]=useState(false);
   useEffect(()=>{
     let active=true;
+    setGrant(null);setError('');setRetryable(false);
     api('account-access',{token}).then(value=>{if(active){setGrant(value);setUsername(value.username);}})
-      .catch(()=>{if(active)setError('链接无效、已过期或已使用。请回到启动窗口，在本机重新生成设置链接。');});
+      .catch(error=>{
+        if(!active)return;
+        if(error?.status===403){
+          setError('链接无效、已过期或已使用。请回到启动窗口，在本机重新生成设置链接。');
+          return;
+        }
+        cooldown.record(error);
+        setRetryable(true);
+        setError(error?.status===429?'检查次数过多，请稍后重试。':'暂时无法检查设置链接，请检查连接后重试。');
+      });
     return()=>{active=false;};
-  },[token]);
+  },[token,attempt]);
   return <main className="login account-access"><div className="login-brand">w</div>
     <h1>{grant?.mode==='reset'?'重新设置账户':'设置你的站主账户'}</h1>
     {grant?<>
@@ -46,6 +57,7 @@ export function AccountAccess({token,onComplete,onCancel}:{token:string;onComple
       </form>
     </>:!error&&<p role="status">正在检查设置链接…</p>}
     {error&&<p role="alert" className="error">{error}</p>}
+    {retryable&&!grant&&<button type="button" disabled={!!cooldown.seconds} onClick={()=>retry(n=>n+1)}>{cooldown.seconds?cooldown.seconds+' 秒后重试':'重新检查链接'}</button>}
     <button type="button" disabled={busy} onClick={onCancel}>返回登录</button>
   </main>;
 }

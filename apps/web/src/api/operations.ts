@@ -25,11 +25,11 @@ export function operationsHandlers(services: Pick<ApiServices, 'site' | 'siteExt
     state: async ({}, context) => {
       jobs.warmAdministration?.();
       const { url } = context;
-      return adminState(site, await siteExtension, {
+      return {...adminState(site, await siteExtension, {
         panel: url.searchParams.get('panel'),
         summary: url.searchParams.get('summary') === '1',
         entryId: url.searchParams.get('entryId'),
-      });
+      }), publicationWarning:jobs.publicationWarning};
     },
     extensions: async () => {
       return (await siteExtension).status();

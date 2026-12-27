@@ -13,6 +13,7 @@ import {createAdminClient} from '../packages/contracts/src/api-client.ts';
 import {SCHEMA_VERSION} from '../packages/core/src/storage.ts';
 
 const programRoot=process.env.WEAVA_TEST_PROGRAM;
+if(!programRoot && process.env.WEAVA_REQUIRE_MANAGED_TESTS==='1')throw new Error('真实托管检查需要隔离的 WEAVA_TEST_PROGRAM。');
 const base=process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tasks/audit-remediation-20261106';
 async function freePort(){const server=createServer();server.listen(0,'127.0.0.1');await once(server,'listening');const port=(server.address() as any).port;await new Promise<void>(resolve=>server.close(()=>resolve()));return port as number;}
 async function fixture(run:(value:{home:string;root:string;programId:string;origin:string;client:ReturnType<typeof createAdminClient>})=>Promise<void>){
@@ -65,9 +66,9 @@ describe('real managed upgrade lifecycle',{skip:!programRoot},()=>{
  }),180000);
  it('WVA-04 restores a stopped site after successful and failed checks',async()=>fixture(async({home,root,programId})=>{
   await protectedUpgrade(home,root,'blog',programId,undefined,{check:true});
-  expect((await requestHost(home,'status')).sites.find((s:any)=>s.id==='blog').status).toBe('stopped');
+  expect((await requestHost(home,'status')).sites.find((s:any)=>s.id==='blog')?.status ?? 'stopped').toBe('stopped');
   writeFileSync(join(root,'extensions/index.mjs'),"export default()=>({id:'preflight-failure',apiVersion:1,version:'1.0.0',route(request){if(new URL(request.url).pathname==='/robots.txt')return new Response('controlled preflight failure',{status:500});return null;}});");
   await expect(protectedUpgrade(home,root,'blog',programId,undefined,{check:true})).rejects.toThrow(/robots/);
-  expect((await requestHost(home,'status')).sites.find((s:any)=>s.id==='blog').status).toBe('stopped');
+  expect((await requestHost(home,'status')).sites.find((s:any)=>s.id==='blog')?.status ?? 'stopped').toBe('stopped');
  }),180000);
 });

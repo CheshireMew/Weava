@@ -4,11 +4,13 @@ import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { strict as assert } from 'node:assert';
-import { Site, Analytics } from '@weava/core';
+import { Site, Analytics, verifyProgram } from '@weava/core';
 import { entrySchema } from '@weava/contracts';
 import { seedDemo } from '../packages/core/src/demo.ts';
 
-const output = resolve('D:/Tools/cache/weava/analytics-browser-' + Date.now()),
+const program = process.env.WEAVA_TEST_PROGRAM
+  ? verifyProgram(resolve(process.env.WEAVA_TEST_PROGRAM)).root : null;
+const output = resolve(process.env.WEAVA_TEST_OUTPUT || 'D:/Tools/cache/weava', 'analytics-browser-' + Date.now()),
   root = join(output, 'site');
 mkdirSync(root, { recursive: true });
 const password = crypto.randomUUID();
@@ -58,6 +60,7 @@ try {
     copyFileSync(cachedGeo, analytics.geo.file);
   }
   await analytics.geo.update(false);
+  mkdirSync(join(cachedGeo, '..'), { recursive: true });
   copyFileSync(analytics.geo.file, cachedGeo);
   checks.geo = analytics.geo.status();
   assert(checks.geo.available);
@@ -69,7 +72,8 @@ try {
     originalFetch = globalThis.fetch;
   try {
     globalThis.fetch = async () => new Response('temporary unavailable', { status: 503 });
-    await assert.rejects(analytics.geo.update(), /503/);
+    // A current monthly database intentionally skips an ordinary update.
+    await assert.rejects(analytics.geo.update(true), /503/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -92,26 +96,21 @@ try {
       const visitor = 'sample-visitor-' + index,
         session = 'sample-session-' + day + '-' + index;
       const actualTs = new Date(Date.now() - day * 86400000 - index * 60000 - 600000).toISOString();
-      for (let p = 0; p < 1 + (index % 3); p++) {
-        const id = crypto.randomUUID(),
-          path = paths[(index + p) % paths.length],
-          referrer = p ? url + paths[index % paths.length] : refs[index % refs.length];
-        analytics.collect(
-          {
-            id,
-            kind: 'view',
-            ts: new Date().toISOString(),
-            visitor,
-            session,
-            path,
-            referrer,
-            campaign:
-              index % 5 === 0 ? { source: 'weekly', medium: 'email', campaign: 'autumn' } : {},
-          },
-          [chrome, iphone, android][index % 3],
-          new Set(paths),
-          { ip: ips[index % ips.length], origin: url },
-        );
+      // One request per visit, as in the browser. Keep the normal collection limits enabled.
+      const events = Array.from({ length: 1 + (index % 3) }, (_, p) => ({
+        id: crypto.randomUUID(),
+        kind: 'view',
+        ts: new Date().toISOString(),
+        visitor,
+        session,
+        path: paths[(index + p) % paths.length],
+        referrer: p ? url + paths[index % paths.length] : refs[index % refs.length],
+        campaign: index % 5 === 0 ? { source: 'weekly', medium: 'email', campaign: 'autumn' } : {},
+      }));
+      const result = analytics.collect(events, [chrome, iphone, android][index % 3],
+        new Set(paths), { ip: ips[index % ips.length], origin: url });
+      assert.equal(result.accepted, events.length);
+      for (const [p, {id}] of events.entries()) {
         analytics.raw
           .prepare('UPDATE events SET ts=? WHERE id=?')
           .run(new Date(Date.parse(actualTs) + p * 45000).toISOString(), id);
@@ -131,10 +130,15 @@ try {
 } finally {
   analytics.close();
 }
-const child = spawn(process.execPath, [resolve('apps/web/dist/server/entry.mjs')], {
+const child = spawn(process.execPath, [program ? join(program, 'web/server/entry.mjs') : resolve('apps/web/dist/server/entry.mjs')], {
   cwd: resolve('.'),
   env: {
     ...process.env,
+    ...(program ? {
+      WEAVA_ADMIN_DIST: join(program, 'admin'),
+      WEAVA_WORKER: join(program, 'runtime/worker.mjs'),
+      WEAVA_SOURCE_WORKER: '0',
+    } : {}),
     WEAVA_SITE: root,
     WEAVA_FRAMEWORK: resolve('.'),
     WEAVA_TRUST_PROXY: '1',
@@ -159,7 +163,12 @@ const request = async (path: string, data?: any, headers: Record<string, string>
   assert(response.ok, `${response.status} ${await response.clone().text()}`);
   return response;
 };
-const report = async () => (await (await request('admin/v1/analytics')).json()) as any;
+// The report service coalesces identical queries for ten seconds. Request a new
+// snapshot when comparing the result immediately before and after a write.
+let sample = 0;
+const snapshot = async (route: string) =>
+  (await (await request('admin/v1/analytics' + route + '?sample=' + ++sample)).json()) as any;
+const report = () => snapshot('');
 try {
   const deadline = Date.now() + 20000;
   let ready = false;
@@ -177,6 +186,7 @@ try {
       viewport: { width: 1280, height: 900 },
     }),
     page = await reader.newPage();
+  page.setDefaultTimeout(12000);
   await page.clock.install();
 
   const errors: string[] = [];
@@ -197,10 +207,12 @@ try {
       tracking.push({ payload: req.postData(), status: res?.status(), body: await res?.text() });
     }
   });
+  const viewSent = (from: import('playwright').Page, path: string) =>
+    from.waitForResponse(r => r.url().endsWith('/api/v1/analytics') && r.ok() &&
+      r.request().postDataJSON().some((event: any) => event.kind === 'view' && event.path === path),
+      {timeout: 12000});
   const before = await report();
-  const initialView = page.waitForResponse(
-    (r) => r.url().endsWith('/api/v1/analytics') && r.status() === 200,
-  );
+  const initialView = viewSent(page, '/');
   await page.goto(url + '/?utm_source=reader&utm_medium=email&utm_campaign=browser-check', {
     referer: 'https://chatgpt.com/',
   });
@@ -216,9 +228,10 @@ try {
     ),
   );
   await page.waitForTimeout(300);
-  await page.getByRole('link', { name: '开始阅读', exact: true }).click();
-  await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(300);
+  await Promise.all([
+    viewSent(page, '/blog/'),
+    page.getByRole('link', { name: '开始阅读', exact: true }).click(),
+  ]);
   let after = await report();
   assert.equal(after.views, before.views + 2);
   assert.equal(after.visitors, before.visitors + 1);
@@ -230,7 +243,7 @@ try {
     history.events.some((e: any) => e.kind === 'view' && e.path === '/' && e.activeMs >= 1000),
   );
   assert(history.events.some((e: any) => e.kind === 'click'));
-  assert.equal(((await (await request('admin/v1/analytics/realtime')).json()) as any).count, 1);
+  assert.equal((await snapshot('/realtime')).count, 1);
   await page.clock.fastForward(31000);
   await page.waitForTimeout(200);
   after = await report();
@@ -248,7 +261,7 @@ try {
   await page.waitForTimeout(300);
   await page.close();
   await new Promise((r) => setTimeout(r, 500));
-  assert.equal(((await (await request('admin/v1/analytics/realtime')).json()) as any).count, 0);
+  assert.equal((await snapshot('/realtime')).count, 0);
   checks.onlineHiddenPage = true;
   const prohibited = await request(
     'v1/analytics',
@@ -308,8 +321,7 @@ try {
   const isolated = await noStorage.newPage();
   isolated.on('pageerror', (e) => errors.push(e.message));
   const noStorageBefore = (await report()).views;
-  await isolated.goto(url + '/');
-  await isolated.waitForLoadState('networkidle');
+  await Promise.all([viewSent(isolated, '/'), isolated.goto(url + '/')]);
   assert.equal((await report()).views, noStorageBefore + 1);
   await noStorage.close();
   checks.storageBlocked = true;
@@ -317,12 +329,13 @@ try {
   const retryPage = await retryContext.newPage();
   const retryBefore = (await report()).views;
   await retryPage.route('**/api/v1/analytics', (route) => route.abort());
-  await retryPage.goto(url + '/');
-  await retryPage.waitForLoadState('networkidle');
+  await Promise.all([
+    retryPage.waitForEvent('requestfailed', { predicate: r => r.url().endsWith('/api/v1/analytics'), timeout: 12000 }),
+    retryPage.goto(url + '/'),
+  ]);
   assert.equal((await report()).views, retryBefore);
   await retryPage.unroute('**/api/v1/analytics');
-  await retryPage.goto(url + '/blog/');
-  await retryPage.waitForLoadState('networkidle');
+  await Promise.all([viewSent(retryPage, '/blog/'), retryPage.goto(url + '/blog/')]);
   assert.equal((await report()).views, retryBefore + 2);
   await retryContext.close();
   checks.offlineRetry = true;
@@ -331,7 +344,7 @@ try {
   const privacyPage = await privacy.newPage();
   const privacyBefore = (await report()).views;
   await privacyPage.goto(url + '/');
-  await privacyPage.waitForLoadState('networkidle');
+  assert.equal(await privacyPage.evaluate(() => Boolean((window as any).__weavaAnalytics)), false);
   assert.equal((await report()).views, privacyBefore);
   await privacy.close();
   checks.dnt = true;
@@ -340,6 +353,7 @@ try {
     viewport: { width: 1600, height: 1200 },
   });
   const dashboard = await admin.newPage();
+  dashboard.setDefaultTimeout(12000);
   await dashboard.clock.install();
   dashboard.on('pageerror', (e) => errors.push(e.message));
   dashboard.on('console', (message) => {
@@ -347,13 +361,26 @@ try {
       errors.push(message.text());
   });
   await dashboard.goto(url + '/admin/');
-  await dashboard.getByLabel('站主密码').fill(password);
+  await dashboard.getByLabel('站主密码', {exact:true}).fill(password);
   await dashboard.getByRole('button', { name: '进入网站', exact: true }).click();
   await dashboard
-    .locator('.sidebar')
+    .getByRole('navigation', { name: '网站管理' })
     .getByRole('button', { name: '访问统计', exact: true })
     .click();
-  await dashboard.getByRole('heading', { name: '全球访客分布', exact: true }).waitFor();
+  const heading = (name: string) => dashboard.getByRole('heading', { name, exact: true }).waitFor();
+  const tab = async (name: string, ...titles: string[]) => {
+    await dashboard.getByRole('tab', { name, exact: true }).click();
+    for (const title of titles) await heading(title);
+  };
+  const period = dashboard.getByRole('button', { name: '统计日期范围', exact: true });
+  const choose = async (name: string) => {
+    await period.click();
+    await dashboard
+      .locator('.analytics-date-choices')
+      .getByRole('button', { name, exact: true })
+      .click();
+  };
+  await heading('流量趋势');
   const trafficCard = dashboard
     .locator('.analytics-card')
     .filter({ has: dashboard.getByRole('heading', { name: '流量趋势', exact: true }) });
@@ -371,9 +398,9 @@ try {
   const todayResponse = dashboard.waitForResponse(
     (r) => r.url().includes('/api/admin/v1/analytics?') && r.ok(),
   );
-  await dashboard.getByRole('button', { name: '今天', exact: true }).click();
+  await choose('今天');
   await todayResponse;
-  await dashboard.getByRole('button', { name: '查询', exact: true }).waitFor({ state: 'visible' });
+  await trafficCard.locator('svg circle[data-series]').nth(1).waitFor();
   await dashboard.mouse.move(0, 0);
   assert(
     (await trafficCard.locator('svg circle[data-series]').count()) >= 2,
@@ -383,107 +410,124 @@ try {
   const monthResponse = dashboard.waitForResponse(
     (r) => r.url().includes('/api/admin/v1/analytics?') && r.ok(),
   );
-  await dashboard.getByRole('button', { name: '近 30 天', exact: true }).click();
+  await choose('近 30 天');
   await monthResponse;
   checks.trendTotalsAndSingleDay = true;
-  for (const name of [
-    '流量概览',
-    '流量趋势',
-    '搜索与 AI 来源趋势',
-    '页面排行',
-    '访问来源',
-    '国家 / 地区',
-    '浏览器',
-    '操作系统',
-    '设备类型',
-    '设备型号',
-    '最活跃访客',
-    '最新访客',
-    '当前在线',
-    '链接点击',
-    '关键动作',
-    '累计浏览',
-  ])
-    assert(await dashboard.getByRole('heading', { name, exact: true }).count(), name);
+  for (const name of ['流量概览', '流量趋势', '搜索与 AI 来源趋势', '页面排行'])
+    await heading(name);
+  await trafficCard.locator('svg polyline[data-series]').first().waitFor();
   await dashboard.screenshot({ path: join(output, 'desktop.png'), fullPage: true });
   await dashboard.screenshot({ path: join(output, 'desktop-top.png') });
-  const countryCard = dashboard
-    .locator('.analytics-card')
-    .filter({ has: dashboard.getByRole('heading', { name: '国家 / 地区', exact: true }) });
-  const filtered = dashboard.waitForResponse(
-    (r) => r.url().includes('/api/admin/v1/analytics?') && r.status() === 200,
+  await tab('设备', '浏览器', '操作系统', '设备类型', '设备型号');
+  await tab('行为', '链接点击', '关键动作', '累计浏览');
+  // The current dashboard only exposes dates. Verify dimension filters at their public API boundary.
+  const code = checks.geoIpCountry;
+  const byCountry = (await (
+    await request('admin/v1/analytics?country=' + encodeURIComponent(code))
+  ).json()) as any;
+  assert(
+    byCountry.countries.length && byCountry.countries.every((item: any) => item.name === code),
   );
-  await countryCard.getByRole('button').first().click();
-  await filtered;
-  await dashboard
-    .locator('.analytics-filter-tags')
-    .getByRole('button', { name: '清除筛选' })
-    .click();
-  await dashboard.waitForTimeout(300);
-  await dashboard
-    .locator('.analytics-card')
-    .filter({ has: dashboard.getByRole('heading', { name: '最活跃访客', exact: true }) })
-    .getByRole('button')
-    .filter({ hasText: 'sample-v' })
-    .first()
-    .click();
-  await dashboard.getByRole('dialog', { name: '访客访问记录' }).waitFor();
-  await dashboard.getByRole('dialog').getByText('正在读取访问记录…').waitFor({ state: 'hidden' });
-  assert((await dashboard.getByRole('dialog').locator('tbody tr').count()) > 0);
-  await dashboard.screenshot({ path: join(output, 'visitor.png'), fullPage: true });
-  await dashboard.getByLabel('关闭访客记录').click();
   const statusOfGeo = (await (await request('admin/v1/analytics/geo')).json()) as any;
+  await dashboard.route(
+    '**/api/admin/v1/analytics?*',
+    async (route) => {
+      const response = await route.fetch(),
+        data = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...data, geo: { ...statusOfGeo, updating: false, error: '模拟地区库更新失败' } },
+      });
+    },
+    { times: 1 },
+  );
+  await tab('来源', '全球访客分布', '访问来源', '国家 / 地区');
   await dashboard.route('**/api/admin/v1/analytics/geo', async (route) => {
     if (route.request().method() === 'POST')
-      await route.fulfill({ json: { ...statusOfGeo, updating: true } });
+      await route.fulfill({
+        json: { ...statusOfGeo, error: '模拟地区库更新失败', updating: true },
+      });
     else await route.fallback();
   });
   let geoPolls = 0;
-  let pendingGeo: any;
+  let resolvePoll!: (route: import('playwright').Route) => void;
+  const nextPoll = new Promise<import('playwright').Route>((resolve) => {
+    resolvePoll = resolve;
+  });
   await dashboard.route('**/api/admin/v1/analytics/geo', async (route) => {
     if (route.request().method() === 'GET') {
       geoPolls++;
-      pendingGeo = route;
+      resolvePoll(route);
     } else await route.fallback();
   });
-  await dashboard.getByRole('button', { name: '更新地区库', exact: true }).click();
-  await dashboard.clock.runFor(2100);
-  await dashboard.waitForFunction(
-    () => document.querySelector('.analytics-geo-status button')?.textContent === '正在下载…',
+  const geoCard = dashboard
+    .locator('.analytics-card')
+    .filter({ has: dashboard.getByRole('heading', { name: '全球访客分布' }) });
+  const geoUpdate = dashboard.waitForResponse(
+    (r) => r.url().endsWith('/analytics/geo') && r.request().method() === 'POST',
   );
+  await geoCard.getByRole('button', { name: '重试', exact: true }).click();
+  await geoUpdate;
+  await geoCard.getByRole('button', { name: '正在重试…' }).waitFor();
+  await dashboard.clock.runFor(2100);
+  const pendingGeo = await Promise.race([
+    nextPoll,
+    new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('没有轮询地区库状态')), 6000);
+      timer.unref();
+    }),
+  ]);
   await dashboard.clock.fastForward(8000);
   assert.equal(geoPolls, 1, '地区库状态请求未结束时不能重叠轮询');
-  await pendingGeo.fulfill({ json: { ...statusOfGeo, updating: false } });
-  await dashboard.getByRole('button', { name: '更新地区库', exact: true }).waitFor();
+  await pendingGeo.fulfill({ json: { ...statusOfGeo, error: null, updating: false } });
+  await geoCard.getByRole('button', { name: /重试/ }).waitFor({ state: 'hidden' });
   await dashboard.unroute('**/api/admin/v1/analytics/geo');
+  await tab('访客', '当前在线', '最新访客');
+  await dashboard.getByLabel('访客排序').selectOption('active');
+  await heading('最活跃访客');
+  await dashboard
+    .locator('.analytics-card')
+    .filter({ has: dashboard.getByRole('heading', { name: '最活跃访客' }) })
+    .locator('.analytics-visitor-identity')
+    .first()
+    .click();
+  const visitorDialog = dashboard.getByRole('dialog', { name: '访客访问记录' });
+  await visitorDialog.locator('tbody tr').first().waitFor();
+  await dashboard.screenshot({ path: join(output, 'visitor.png'), fullPage: true });
+  await dashboard.getByLabel('关闭访客记录').click();
   await dashboard.route('**/api/admin/v1/analytics/realtime**', (route) =>
     route.fulfill({ status: 503, json: { error: '模拟实时统计连接中断' } }),
   );
   await dashboard.clock.runFor(15100);
-  await dashboard.getByText(/实时数据更新失败/).waitFor();
+  await dashboard.getByRole('button', { name: '重试实时统计' }).waitFor();
   await dashboard.unroute('**/api/admin/v1/analytics/realtime**');
   await dashboard.getByRole('button', { name: '重试实时统计', exact: true }).click();
-  await dashboard.getByText(/实时数据更新失败/).waitFor({ state: 'hidden' });
+  await dashboard.getByRole('button', { name: '重试实时统计' }).waitFor({ state: 'hidden' });
   checks.pollingFailureAndRecovery = true;
+  await tab('概览', '流量趋势', '页面排行');
+  await dashboard.getByRole('link', { name: '查看页面排行' }).click();
+  const exportLink = dashboard.getByRole('link', { name: '导出页面排行', exact: true });
+  await exportLink.waitFor();
   await dashboard.route('**/api/admin/v1/analytics?*', (route) =>
     route.fulfill({ status: 503, json: { error: '模拟报表查询失败' } }),
   );
-  await dashboard.getByRole('button', { name: '近 7 天', exact: true }).click();
+  await choose('近 7 天');
   await dashboard.getByRole('alert').filter({ hasText: '模拟报表查询失败' }).waitFor();
-  assert.equal(await dashboard.getByRole('heading', { name: '流量趋势', exact: true }).count(), 0);
-  assert.equal(
-    await dashboard.locator('.analytics-actions a').getAttribute('href'),
-    null,
-    '查询失败不能导出与展示不一致的结果',
-  );
+  await heading('页面排行');
+  assert.equal(await exportLink.count(), 0, '显示上次结果时不能导出已失效的筛选条件');
   await dashboard.unroute('**/api/admin/v1/analytics?*');
-  await dashboard.getByRole('button', { name: '重试', exact: true }).click();
-  await dashboard.getByRole('heading', { name: '流量趋势', exact: true }).waitFor();
-  const restoreMonth = dashboard.waitForResponse(
-    (r) => r.url().includes('/api/admin/v1/analytics?') && r.ok(),
-  );
-  await dashboard.getByRole('button', { name: '近 30 天', exact: true }).click();
-  await restoreMonth;
+  await dashboard
+    .getByRole('alert')
+    .filter({ hasText: '模拟报表查询失败' })
+    .getByRole('button', { name: '重试' })
+    .click();
+  await exportLink.waitFor();
+  await choose('近 30 天');
+  await dashboard
+    .locator('.analytics-date-menu[aria-busy="false"] button')
+    .filter({ hasText: '近 30 天' })
+    .waitFor();
+  await exportLink.waitFor();
   checks.failedQueryRecovery = true;
   for (const dataset of [
     'pages',
@@ -505,23 +549,27 @@ try {
     assert(exported.headers.get('content-type')?.includes('csv'));
   }
   const downloadPromise = dashboard.waitForEvent('download');
-  await dashboard.getByRole('link', { name: 'CSV', exact: true }).click();
+  await exportLink.click();
   const download = await downloadPromise;
   await download.saveAs(join(output, 'pages.csv'));
   assert(readFileSync(join(output, 'pages.csv'), 'utf8').includes('views'));
   assert.equal(await dashboard.getByLabel('排除本机后续访问').count(), 0);
-  assert((await admin.cookies()).some(cookie => cookie.name === 'weava-exclude' && cookie.value === '1'));
+  assert(
+    (await admin.cookies()).some(
+      (cookie) => cookie.name === 'weava-exclude' && cookie.value === '1',
+    ),
+  );
   const excludedBefore = (await report()).views,
     excludedPage = await admin.newPage();
   await excludedPage.goto(url + '/');
-  await excludedPage.waitForLoadState('networkidle');
+  assert.equal(await excludedPage.evaluate(() => Boolean((window as any).__weavaAnalytics)), false);
   assert.equal((await report()).views, excludedBefore);
   await excludedPage.close();
   checks.localExclusion = true;
   const cli = (args: string[]) => {
     const result = spawnSync(
       process.execPath,
-      [resolve('dist/weava.mjs'), '--site', root, '--url', url, 'analytics', ...args],
+      [program ? join(program, 'runtime/weava.mjs') : resolve('dist/weava.mjs'), '--site', root, '--url', url, 'analytics', ...args],
       { encoding: 'utf8', windowsHide: true },
     );
     assert.equal(result.status, 0, result.stderr);
@@ -540,39 +588,37 @@ try {
     'countries',
   );
   checks.cli = true;
-  await dashboard.getByLabel('来源筛选').selectOption('ai-referral');
-  await dashboard.waitForTimeout(300);
+  const byChannel = (await (await request('admin/v1/analytics?channel=ai-referral')).json()) as any;
   assert(
-    await dashboard.locator('.analytics-filter-tags').getByText('AI 来源', { exact: true }).count(),
+    byChannel.sources.length > 0 &&
+      byChannel.sources.every((s: any) => s.channel === 'ai-referral'),
   );
-  await dashboard
-    .locator('.analytics-filter-tags')
-    .getByRole('button', { name: '清除筛选' })
-    .click();
-  await dashboard.waitForTimeout(300);
+  await dashboard.getByRole('link', { name: '返回概览' }).click();
+  await heading('流量趋势');
   await dashboard.setViewportSize({ width: 390, height: 844 });
   await dashboard.screenshot({ path: join(output, 'mobile.png'), fullPage: true });
   await dashboard.screenshot({ path: join(output, 'mobile-top.png') });
   assert(await dashboard.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   checks.dashboard = {
     cards: true,
-    filter: true,
+    apiFilters: true,
     visitorDetails: true,
     exports: 14,
     mobileNoOverflow: true,
   };
+  await period.click();
+  await dashboard.getByRole('button', { name: /自定义日期/ }).click();
   await dashboard.getByLabel('开始日期').fill('2020-01-01');
   await dashboard.getByLabel('结束日期').fill('2020-01-01');
-  await dashboard.getByRole('button', { name: '查询', exact: true }).click();
-  await dashboard.waitForTimeout(300);
-  assert((await dashboard.getByText('所选范围内暂无访问记录。').count()) > 0);
+  await dashboard.getByRole('button', { name: '应用日期' }).click();
+  await trafficCard.getByText('所选日期范围内暂无记录。').waitFor();
   await dashboard.screenshot({ path: join(output, 'empty.png'), fullPage: true });
   checks.emptyState = true;
   assert.deepEqual(errors, []);
   checks.browserErrors = errors;
   writeFileSync(
     join(output, 'results.json'),
-    JSON.stringify({ ok: true, url, output, checks }, null, 2),
+    JSON.stringify({ ok: true, url, output, program, checks }, null, 2),
   );
   console.log(JSON.stringify({ ok: true, output, checks }));
 } finally {

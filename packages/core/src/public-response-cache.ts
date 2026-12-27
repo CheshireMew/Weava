@@ -21,20 +21,29 @@ export class PublicResponseCache {
     if (!value) return null;
     return new Response(value.body, { headers: value.headers });
   }
-  async remember(key: CacheKey | null, response: Response, clock = Date.now()) {
+  async remember(key: CacheKey | null, response: Response, clock = Date.now(), rendered?: string) {
     if (!key || response.status !== 200 || response.headers.has('set-cookie') || response.headers.has('content-encoding') || /private|no-store/i.test(response.headers.get('cache-control') ?? '') || !/html|xml|text\/plain/i.test(response.headers.get('content-type') ?? '')) return;
     const names=[...new Set((response.headers.get('vary')??'').toLowerCase().split(',').map(name=>name.trim()).filter(Boolean))].sort();
     if(names.includes('*')){this.entries.delete(key.id);return;}
     const vary:[string,string|null][]=names.map(name=>[name,key.headers.get(name)]);
+    const limit=2_000_000;
+    let body=rendered, bytes=0;
+    if (body !== undefined) {
+      bytes=Buffer.byteLength(body);
+      if(bytes>limit)return;
+    } else {
+    if(Number(response.headers.get('content-length'))>limit)return;
     const reader = response.clone().body?.getReader(); if (!reader) return;
-    const chunks: Uint8Array[] = []; let bytes = 0;
+    const chunks: Uint8Array[] = [];
     for (;;) {
       const { done, value } = await reader.read(); if (done) break;
       bytes += value.byteLength;
-      if (bytes > 2_000_000) { void reader.cancel(); return; }
+      if (bytes > limit) { void reader.cancel(); return; }
       chunks.push(value);
     }
-    const body = Buffer.concat(chunks).toString('utf8');
+    body = Buffer.concat(chunks).toString('utf8');
+    }
+    response.headers.set('ETag', bodyTag(body));
     if (key.generation === this.generation) {
       const signature=JSON.stringify(vary),policy=JSON.stringify(names);
       const variants=(this.entries.get(key.id)??[]).filter(value=>value.expires>clock&&JSON.stringify(value.vary.map(([name])=>name))===policy&&JSON.stringify(value.vary)!==signature).slice(-7);
@@ -44,9 +53,13 @@ export class PublicResponseCache {
   }
 }
 
-export function conditionalPublicResponse(request: Request, response: Response, body: string) {
-  const etag = 'W/"' + createHash('sha256').update(body).digest('base64url') + '"';
-  response.headers.set('ETag', etag);
-  const matches = (request.headers.get('if-none-match') ?? '').split(',').some(value => value.trim().replace(/^W\//, '') === etag.slice(2) || value.trim() === '*');
+function bodyTag(body:string) {
+  return 'W/"' + createHash('sha256').update(body).digest('base64url') + '"';
+}
+export function conditionalPublicResponse(request: Request, response: Response, body?: string) {
+  if(body!==undefined)response.headers.set('ETag',bodyTag(body));
+  const etag=response.headers.get('ETag');
+  const matches=(request.headers.get('if-none-match')??'').split(',').some(value=>
+    value.trim()==='*'||(etag!==null&&value.trim().replace(/^W\//,'')===etag.replace(/^W\//,'')));
   return matches ? new Response(null, { status: 304, headers: response.headers }) : request.method === 'HEAD' ? new Response(null, { status: response.status, headers: response.headers }) : response;
 }

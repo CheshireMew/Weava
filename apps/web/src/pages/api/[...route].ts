@@ -59,6 +59,8 @@ export const ALL: APIRoute = async (context) => {
     const body = match.operation==='uploadMedia' ? await readMediaUploadRequest(services.site,services.jobs,context.request) : write && !match.definition.binary ? await readJsonBody(context.request, limit) : undefined;
     return await dispatch(match.operation, match.params, body, requestContext);
   } catch (error: any) {
+    if(['SQLITE_BUSY','SQLITE_BUSY_SNAPSHOT','SQLITE_LOCKED'].includes(error.code))
+      return json({error:'网站正在写入，请稍后重试。'},503,{'Retry-After':'1'});
     if(error instanceof WeavaError){
       const retry=(error.details as {retryAfter?:number}|undefined)?.retryAfter;
       return json({error:error.message,details:error.details},error.status,retry&&[429,503].includes(error.status)?{'Retry-After':String(retry)}:{});

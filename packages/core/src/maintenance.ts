@@ -12,7 +12,7 @@ function localBytes(path:string):number {
   return stat.isDirectory()?readdirSync(path).reduce((sum,name)=>sum+localBytes(join(path,name)),0):0;
 }
 /** Immediate metadata only. Historical references and directory trees are scanned separately. */
-export function storageOverview(site:Site){
+export function storageOverview(site:Pick<Site, 'root' | 'store'>){
   const saved=site.store.state('storage-usage');
   const snapshot=saved?JSON.parse(saved):null;
   const physical=(name:string)=>['','-wal','-shm'].reduce((sum,ext)=>sum+(existsSync(join(site.root,name+ext))?statSync(join(site.root,name+ext)).size:0),0);
@@ -24,7 +24,7 @@ export function storageOverview(site:Site){
     temporary:previewTemporaryCleanup(site),pendingUploads:site.store.raw.prepare("SELECT id,name,size,offset,status FROM media_uploads WHERE status NOT IN ('complete','purged') ORDER BY expires LIMIT 100").all(),
     scan:{checkedAt:snapshot?.checkedAt??null}};
 }
-export function storageUsage(site: Site) {
+export function storageUsage(site: Pick<Site, 'root' | 'store'>) {
   expireUploads(site);
   const refs = maintenanceReferences(site);
   for (const row of site.store.list('media'))

@@ -8,12 +8,11 @@ import { analyticsIndex } from './analytics-index.ts';
 export interface AnalyticsDatabaseOptions { mode?: 'open' | 'migrate'; busyTimeoutMs?: number }
 export function openAnalyticsDatabase(root: string, options: AnalyticsDatabaseOptions = {}) {
   const fresh = !existsSync(join(root, 'analytics.sqlite'));
-  const raw = new Database(join(root, 'analytics.sqlite'));
+  const timeout = options.busyTimeoutMs ?? 5000;
+  if (!Number.isSafeInteger(timeout) || timeout < 0) throw new WeavaError('统计数据库等待时间必须是非负整数毫秒。');
+  const raw = new Database(join(root, 'analytics.sqlite'),{timeout});
   try {
     raw.pragma('journal_mode=WAL');
-    const timeout = options.busyTimeoutMs ?? 5000;
-    if (!Number.isSafeInteger(timeout) || timeout < 0) throw new WeavaError('统计数据库等待时间必须是非负整数毫秒。');
-    raw.pragma('busy_timeout=' + timeout);
     raw.pragma('cache_size=-32768');
     const initialized = raw.prepare("SELECT 1 FROM sqlite_master WHERE name='weava_analytics_schema'").get();
     const schema = initialized ? (raw.prepare('SELECT version FROM weava_analytics_schema').get() as { version: number })?.version : 0;

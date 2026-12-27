@@ -223,15 +223,17 @@ export class ExtensionManager {
     }
     const before = this.configured(member);
     this.changing = true;
+    const marker = JSON.stringify({ pid: process.pid, id, started: Date.now() });
+    let marked = false;
+    try {
     const liveJobs = this.site
       .activeJobs()
       .filter((job) => ['publish', 'import-wxr'].includes(job.operation));
     if (liveJobs.length) {
-      this.changing = false;
       throw new WeavaError('内容任务仍在运行，请等待完成后切换扩展。', 409);
     }
-    this.site.store.setState('extension-transition', JSON.stringify({ pid: process.pid, id }));
-    try {
+      this.site.store.setState('extension-transition', marker);
+      marked = true;
       const saved = this.site.store.put(
         'extension-config',
         id,
@@ -260,9 +262,25 @@ export class ExtensionManager {
       }
       return this.status();
     } finally {
-      this.site.store.setState('extension-transition', '');
-      this.changing = false;
-      if (!this.paused) this.tasks.resume();
+      try {
+        if (marked) this.releaseTransition(marker);
+      } finally {
+        this.changing = false;
+        if (!this.paused) this.tasks.resume();
+      }
+    }
+  }
+  private releaseTransition(marker: string, delay = 0) {
+    const store = this.site.store;
+    if (!store.raw.open) return;
+    try {
+      store.raw.transaction(() => {
+        if (store.state('extension-transition') === marker) store.setState('extension-transition', '');
+      }).immediate();
+    } catch (error) {
+      const next = Math.min(30000, delay * 2 || 100);
+      setTimeout(() => this.releaseTransition(marker, next), next).unref();
+      if (!delay) console.error('清除扩展切换状态失败，将重试。', error);
     }
   }
   async stop() {

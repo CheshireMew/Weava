@@ -7,26 +7,33 @@ import { programStatus } from './programs.ts';
 import { publicationPlans } from './publication-plans.ts';
 import { schedules } from './schedules.ts';
 import { SCHEMA_VERSION } from './schema-version.ts';
+import {pendingApplication} from './settings-intent.ts';
 import { settingsPublicationState } from './settings-state.ts';
 import { siteFeatures } from './site-features.ts';
 import type { Site } from './site.ts';
+type AdminStateSite = Pick<
+  Site,
+  | 'settings' | 'publication' | 'root' | 'terms' | 'entryStore' | 'entries' | 'media'
+  | 'jobs' | 'releases' | 'fieldWidgets' | 'job' | 'store'
+>;
 export function adminState(
-  site: Site,
+  site: AdminStateSite,
   extension: Pick<ExtensionManager, 'themes' | 'panels' | 'blocks' | 'blockDefinitions' | 'status'>,
   options: { panel?: string | null; summary: boolean; entryId?: string | null },
 ) {
   const settings = site.settings();
   const settingsPanel = ['appearance', 'comments'].includes(options.panel ?? '');
-  const published = settingsPanel ? site.release() : null;
+  const publication = settingsPanel ? site.publication.inspectCurrent() : undefined;
   return {
     settings,
     siteIcon: imageAttributes(site, settings.value.logo, 64).src,
     features: siteFeatures(site.root),
-    ...(settingsPanel
+    ...(settingsPanel ? {application:pendingApplication(site)} : {}),
+    ...(publication && !publication.unavailable
       ? settingsPublicationState(
           settings.value,
           site.terms().map((row) => row.value),
-          published,
+          publication.release,
         )
       : {}),
     ...(options.panel === 'appearance' ? { siteInfo: settings.value.siteInfo } : {}),

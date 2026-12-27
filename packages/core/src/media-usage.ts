@@ -34,7 +34,7 @@ export function mediaUsage(store: Storage, id: string) {
   const publishedIds = releaseId
     ? (db
         .prepare(
-          `SELECT DISTINCT entry_id FROM publication_entry_media WHERE release_id=? AND path IN (${marks})`,
+          `SELECT DISTINCT entry_id FROM publication_entry_media WHERE release_id IN (SELECT source FROM publication_sources WHERE release_id=?) AND path IN (${marks})`,
         )
         .all(releaseId, ...paths) as { entry_id: string }[])
     : [];

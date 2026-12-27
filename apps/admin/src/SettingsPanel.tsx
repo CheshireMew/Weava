@@ -54,6 +54,7 @@ export default function SettingsPanel({
   application,
   applyTerms = unchanged,
   contentEnabled = true,
+  mediaEnabled = true,
 }: {
   row: any;
   themes: any[];
@@ -66,8 +67,9 @@ export default function SettingsPanel({
   refresh?: () => Promise<any>;
   initialSection?: string;
   application?: AutosaveState;
-  applyTerms?: () => void;
+  applyTerms?: (job?:import('@weava/contracts/api').ApiOutput<'job'>) => void;
   contentEnabled?: boolean;
+  mediaEnabled?: boolean;
 }) {
   const selectors = useSelectors();
   const taxonomy = useTaxonomyEditor(terms, refresh, applyTerms);
@@ -124,11 +126,11 @@ export default function SettingsPanel({
           </div>
           <div className="site-logo"><span>网站标志</span>
             {value.logo && <img src={value.logo} alt="网站标志" />}
-            <button type="button" onClick={async () => { const media = await selectors.media('image'); if (media) set({ logo: media.url }); }}>选择图片</button>
+            {mediaEnabled && <button type="button" onClick={async () => { const media = await selectors.media('image'); if (media) set({ logo: media.url }); }}>选择图片</button>}
             {value.logo && <button type="button" onClick={() => set({ logo: '' })}>移除图片</button>}
           </div>
         </section>
-        <SiteSeoFields value={value} onChange={set} />
+        <SiteSeoFields mediaEnabled={mediaEnabled} value={value} onChange={set} />
 </> },
         { id: 'about', label: '关于本站', content: <SiteInfoSettings section="about" value={value.siteInfo} defaults={siteInfo} onChange={siteInfo => set({ siteInfo })} /> },
         { id: 'friends', label: '友情链接', content: <SiteInfoSettings section="friends" value={value.siteInfo} defaults={siteInfo} onChange={siteInfo => set({ siteInfo })} /> },
@@ -175,21 +177,21 @@ export default function SettingsPanel({
             </label>
           ))}
         </section>
-        <FeaturedSettings order={value.featuredOrder} onChange={featuredOrder => set({ featuredOrder })} onError={onError} />
+        {contentEnabled && <FeaturedSettings order={value.featuredOrder} onChange={featuredOrder => set({ featuredOrder })} onError={onError} />}
         {value.theme === 'newsletter' && <SidebarSettings value={value} onChange={sidebar => set({ sidebar })} />}
 </> },
         { id: 'navigation', label: contentEnabled ? '导航与分类' : '导航', content: <>
         {contentEnabled && <TaxonomyManager model={taxonomy} onError={onError} />}
         <section className="form-card">
           <h2>导航</h2>
-          <NavigationEditor
+          <NavigationEditor contentEnabled={contentEnabled}
             value={value.navigation}
             onChange={(navigation) => set({ navigation })}
           />
         </section>
 </> },
         { id: 'referrals', label: '邀请链接', content: <ReferralLinkSettings value={value.referralLinks} onChange={referralLinks => set({ referralLinks })} /> },
-        { id: 'ads', label: '广告', content: <>        <AdvertisementSettings
+        { id: 'ads', label: '广告', content: <>        <AdvertisementSettings mediaEnabled={mediaEnabled}
           value={value.advertisements}
           onChange={(advertisements) => set({ advertisements })}
         />

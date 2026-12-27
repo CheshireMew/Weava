@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { Release, PublishedEntry } from '@weava/contracts';
+import {expandCatalog} from '../../runtime-common/src/catalog-pages.ts';
 import { BoundedCache } from './cache.ts';
 import type {PublishedDisplay} from './publication-catalog.ts';
 import { readonlySource, readonlyView } from './readonly-view.ts';
@@ -7,6 +8,9 @@ export interface EntryDependencies {targets:string[];catalog:boolean}
 export interface ValidationSnapshot {key:string;refs:{media:string[];links:string[]}}
 export interface MediaProjection {layouts:string;paths:string[]}
 interface CatalogEntry {key:string;summary:any;hasBlocks:boolean;responsePath?:string|null;display?:PublishedDisplay;collections?:PublishedDisplay['collections'];dependencies?:EntryDependencies;validation?:ValidationSnapshot;media?:MediaProjection}
+export interface CatalogLocation {page:string;slot:number;size:number}
+const locations=new WeakMap<object,CatalogLocation>();
+export const publishedLocation=(entry:object)=>locations.get(readonlySource(entry));
 interface CatalogBinding {db:Database.Database;key:string;persisted:boolean;publicOnly:boolean}
 const catalogs=new WeakMap<Release,CatalogBinding>();
 export const releaseCatalog=(release:Release)=>catalogs.get(readonlySource(release));
@@ -33,6 +37,7 @@ export function publishedResponsePath(entry:PublishedEntry):string|undefined{
   if(!Object.hasOwn(item,'responsePath'))item.readResponsePaths();
   return item.responsePath??undefined;
 }
+export class MissingPublicationObject extends Error {}
 export function loadRelease(db: Database.Database, raw: string): Release {
   const data = JSON.parse(raw);
   if (data.storageVersion !== 2) return readonlyView(data) as Release;
@@ -41,11 +46,15 @@ export function loadRelease(db: Database.Database, raw: string): Release {
   const get = (key: string) => {
     const cached=cache.get(key);if(cached)return cached;
     const row = read.get(key) as { data: string } | undefined ?? archivedPublicationObject(db,key);
-    if (!row) throw new Error('公开版本引用的数据不存在：' + key);
+    if (!row) throw new MissingPublicationObject('公开版本引用的数据不存在：' + key);
     return cache.set(key,JSON.parse(row.data),row.data.length*2+256);
   };
   let catalog:CatalogEntry[];
-  if(data.catalogKey)catalog=get(data.catalogKey);
+  if(data.catalogKey)catalog=expandCatalog<CatalogEntry>(get(data.catalogKey),page=>{
+    const items:CatalogEntry[]=get(page);
+    items.forEach((item,slot)=>locations.set(item,{page,slot,size:items.length}));
+    return items;
+  });
   else{
     const summaries=new Map<string,{key:string;summary:any;hasBlocks:boolean}>();
     for(let offset=0;offset<data.entryKeys.length;offset+=200){
@@ -74,7 +83,10 @@ export function loadRelease(db: Database.Database, raw: string): Release {
   const entries=catalog.map(item=>{
     const entry={...item.summary};
     for(const key of ['document','blocks','html','compatibility','source'])Object.defineProperty(entry,key,{enumerable:true,get:()=>get(item.key)[key]});
-    details.set(entry,Object.assign(item,{readResponsePaths}));return entry as PublishedEntry;
+    const detail={...item,readResponsePaths:()=>{readResponsePaths();detail.responsePath=item.responsePath;}};
+    const location=locations.get(item);
+    if(location)locations.set(entry,location);
+    details.set(entry,detail);return entry as PublishedEntry;
   });
   const release:Release = {
     id: data.id,

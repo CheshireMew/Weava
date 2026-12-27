@@ -18,9 +18,11 @@ export class TaskRuntime {
   private sourceImports?: typeof import('./import-sources.ts');
   constructor(private root: string) {}
   database = async () => (this.site ??= new (await import('./site.ts')).Site(this.root));
-  stats = async () =>
-    (this.analytics ??= new (await import('./analytics.ts')).Analytics(this.root,
-      this.site ? { entryPaths: () => this.site!.entryStore.paths() } : {}));
+  stats = async (fast = false) =>
+    (this.analytics ??= new (await import('./analytics.ts')).Analytics(this.root, {
+      busyTimeoutMs: fast ? 0 : undefined,
+      entryPaths: this.site ? () => this.site!.entryStore.paths() : undefined,
+    }));
   imports = async () => (this.sourceImports ??= await import('./import-sources.ts'));
   private async contentKey() {
     const site = await this.database(),
@@ -39,29 +41,42 @@ export class TaskRuntime {
     const site = await this.database();
     if (!this.manager) {
       this.extensionKey = await this.contentKey();
-      const analytics = siteFeatures(this.root).includes('analytics')
-        ? await this.stats()
-        : undefined;
+      const analytics = siteFeatures(this.root).includes('analytics') ? await this.stats() : undefined;
       this.manager = await (
         await import('./extensions.ts')
       ).extension(site, analytics ? { analytics } : {}, { mode: 'worker' });
     }
     const failed = this.manager.status().filter((row) => row.enabled && row.status !== 'active');
     if (failed.length)
-      throw new WeavaError(
-        '扩展无法载入：' + failed.map((row) => row.id + '：' + row.error).join('；'),
-      );
+      throw new WeavaError('扩展无法载入：' + failed.map((row) => row.id + '：' + row.error).join('；'));
     return { site, manager: this.manager };
   };
   async changed() {
     return !!this.manager && (await this.contentKey()) !== this.extensionKey;
   }
-  async executeJob(id: string) {
+  async executeJob(id: string, { supervised = false }: { supervised?: boolean } = {}) {
     const site = await this.database();
-    return executeManagedJob(site, site.job(id), this.content, {
-      stats: this.stats,
-      imports: this.imports,
-    });
+    const job = site.job(id);
+    // Isolated workers have a separate supervisor, even during CPU-bound work.
+    const heartbeat =
+      supervised || job.operation === 'backup'
+        ? undefined
+        : setInterval(() => {
+            try {
+              site.jobStore.heartbeat(id);
+            } catch (error: any) {
+              if (!['SQLITE_BUSY', 'SQLITE_LOCKED'].includes(error.code)) console.error(error);
+            }
+          }, 1000);
+    heartbeat?.unref();
+    try {
+      return await executeManagedJob(site, job, this.content, {
+        stats: this.stats,
+        imports: this.imports,
+      });
+    } finally {
+      clearInterval(heartbeat);
+    }
   }
   async close() {
     this.sourceImports?.closePreparedImports();

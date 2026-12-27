@@ -1,11 +1,11 @@
+import { Site } from '@weava/core/site';
+import { assertServiceStopped, withInstanceMaintenance, seedDemo, selectedProgram, defaultProgram, verifyProgram } from '@weava/core/maintenance';
+import { atomicJson } from '@weava/core/runtime';
 import { resolve, join } from 'node:path';
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { readOwnerPassword } from '../owner-input.ts';
 import { announceOwnerAccess } from '../owner-links.ts';
-import { Site, assertServiceStopped, withInstanceMaintenance, atomicJson } from '@weava/core';
-import { seedDemo } from '../../../core/src/demo.ts';
-import { selectedProgram, defaultProgram, verifyProgram } from '../../../core/src/programs.ts';
 import type { CliContext } from '../context.ts';
 
 export function registerRuntimeCommands({

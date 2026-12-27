@@ -1,9 +1,10 @@
+import { type Site } from '@weava/core/site';
+import { digest } from '../../runtime-common/src/identity.ts';
 import { defaultSettings, type Entry, type Settings } from '@weava/contracts';
 import { load } from 'cheerio';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CryptoMigrationSource } from './crypto-migration-source.ts';
-import type { Site } from '../../core/src/site.ts';
 export type MigrationIssue = {
   id?: string;
   path?: string;
@@ -12,11 +13,7 @@ export type MigrationIssue = {
   error?: string;
 };
 export type MigratedEntry = { id: string; path: string; revision?: number; unchanged?: boolean };
-export function importCryptoSettings(
-  site: Site,
-  input: CryptoMigrationSource,
-  conflicts: MigrationIssue[],
-) {
+export function importCryptoSettings(site: Site, input: CryptoMigrationSource) {
   const { publicRoot, config, catalog } = input;
   for (const [id, label, prefix] of [
     ['post', '原创文章', '/guides/'],
@@ -50,28 +47,23 @@ export function importCryptoSettings(
     footer: '© BlackNico · 独立学习资料站',
   };
   const settingsMark = site.store.get('import', 'settings');
-  if (!settingsMark || site.settings().revision === settingsMark.value.targetRevision) {
-    const saved = site.saveSettings(settings, site.settings().revision);
-    site.store.put(
-      'import',
-      'settings',
-      { targetRevision: saved.revision },
-      settingsMark?.revision ?? null,
-    );
-  } else conflicts.push({ id: 'settings', reason: '目标设置已被编辑' });
+  const hash = digest(settings);
+  if (settingsMark?.value.hash === hash) return false;
+  const saved = site.saveSettings(settings, site.settings().revision);
+  site.store.put(
+    'import',
+    'settings',
+    { hash, targetRevision: saved.revision },
+    settingsMark?.revision ?? null,
+  );
+  return true;
 }
-export function cryptoEntryWriter(
-  site: Site,
-  imported: MigratedEntry[],
-  conflicts: MigrationIssue[],
-) {
-  const put = (value: Entry, sourceHash: string) => {
+
+export type CryptoEntryWriter = (value: Entry, sourceHash: string) => void;
+export function cryptoEntryWriter(site: Site, imported: MigratedEntry[]): CryptoEntryWriter {
+  return (value, sourceHash) => {
     const marker = site.store.get('import', value.id),
       existing = site.store.get('entry', value.id);
-    if (existing && marker?.value.targetRevision !== existing.revision) {
-      conflicts.push({ id: value.id, path: value.path, reason: '目标已被编辑' });
-      return;
-    }
     if (marker?.value.hash === sourceHash) {
       imported.push({ id: value.id, unchanged: true, path: value.path });
       return;
@@ -85,6 +77,4 @@ export function cryptoEntryWriter(
     );
     imported.push({ id: value.id, path: value.path, revision: saved.revision });
   };
-  return put;
 }
-export type CryptoEntryWriter = ReturnType<typeof cryptoEntryWriter>;

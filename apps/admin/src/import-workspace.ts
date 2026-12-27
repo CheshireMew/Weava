@@ -1,3 +1,4 @@
+import { uploadRequest } from './upload-request.ts';
 import {useSyncExternalStore} from 'react';
 import {adminApi} from '@weava/contracts/api';
 import {importFileBytes,isMarkdownImportFile,markdownImportFileBytes} from '../../../packages/contracts/src/import-limits.ts';
@@ -26,11 +27,12 @@ const subscribe=(listener:()=>void)=>{listeners.add(listener);return()=>{listene
 function update(value:Partial<Workspace>){state={...state,...value};try{sessionStorage.setItem(key,JSON.stringify({...state,error:undefined,progress:undefined}));}catch{}for(const listener of listeners)listener();}
 export const useImportWorkspace=()=>useSyncExternalStore(subscribe,snapshot,snapshot);
 function stageFile(file:File,operation:object):Promise<Source>{
-  return new Promise((resolve,reject)=>{
-      const request=new XMLHttpRequest();request.open('POST','/api/admin/v1/import/file?'+new URLSearchParams({name:file.name}));request.timeout=300000;request.setRequestHeader('Content-Type','application/octet-stream');
-      request.upload.onprogress=event=>{if(active===operation)update({progress:event.loaded>=file.size?'正在保存导入文件…':`正在上传 ${Math.round(event.loaded/file.size*100)}%`});};
-      request.onerror=()=>reject(new Error('上传连接中断，请重新选择文件。'));request.ontimeout=()=>reject(new Error('上传超时，请重新选择文件。'));
-      request.onload=()=>{try{const value=JSON.parse(request.responseText);if(request.status>=400){if(request.status===401)window.dispatchEvent(new Event('weava-session-expired'));reject(Object.assign(new Error(value.error??'上传失败。'),{details:value.details}));}else resolve(adminApi.stageImportSource.response.parse(value));}catch{reject(new Error('上传响应无效，请重试。'));}};request.send(file);
+  return uploadRequest(file, {
+    endpoint: adminApi.stageImportSource.path, response: adminApi.stageImportSource.response,
+    timeout: 300000,
+    onProgress: (percent, saving) => {
+      if (active === operation) update({progress: saving ? '正在保存导入文件…' : '正在上传 ' + percent + '%'});
+    },
   });
 }
 

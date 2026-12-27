@@ -1,4 +1,4 @@
-import type { Block } from './index.ts';
+import type { Block } from './layout.ts';
 export function findBlock(items: Block[], id: string): Block | undefined {
   for (const item of items) {
     if (item.id === id) return item;

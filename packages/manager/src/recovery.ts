@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, statfsSync } from 'node:fs';
+import { existsSync, openSync, readSync, closeSync, copyFileSync, renameSync, mkdirSync, statfsSync } from 'node:fs';
 import { join, resolve, dirname, basename } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash, type Hash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { atomic, json, hash, inside, noDirectoryLink } from './state.ts';
 
@@ -18,17 +18,38 @@ export function assertSpace(folder:string,required:number) {
   const fs=statfsSync(base);
   if(fs.bavail*fs.bsize<required+512*1024*1024)throw new Error('恢复与迁移工作所需空间不足，已停止操作。');
 }
+export function feedFile(path:string, digest:Hash = createHash('sha256')) {
+  const fd=openSync(path,'r');
+  try {
+    const buffer=Buffer.allocUnsafe(256*1024);
+    for (;;) {
+      const n=readSync(fd,buffer,0,buffer.length,null);
+      if (!n) return digest;
+      digest.update(buffer.subarray(0,n));
+    }
+  } finally { closeSync(fd); }
+}
+export const fileHash=(path:string)=>feedFile(path).digest('hex');
 export function authoredFingerprint(root:string,preservedAccountKeys?:string[]) {
   const db=new DatabaseSync(join(root,'weava.sqlite'),{readOnly:true});
-  const digest=(name:string,query:string)=>hash(JSON.stringify(db.prepare(query).all()));
+  // Keep the exact bytes of JSON.stringify(rows) without materializing all revisions.
+const digest=(query:string)=>{
+  const result=createHash('sha256').update('[');
+  let first=true;
+  for(const row of db.prepare(query).iterate()){
+    if(!first)result.update(',');
+    result.update(JSON.stringify(row));first=false;
+  }
+  return result.update(']').digest('hex');
+};
   try {
     return {
-      records:digest('records',"SELECT scope,id,revision,data FROM records WHERE scope IN ('entry','settings','type','term','layout','media') ORDER BY scope,id"),
-      history:digest('history',"SELECT revision,scope,id,data FROM revisions WHERE scope IN ('entry','settings','type','term','layout','media') ORDER BY revision"),
-      publication:digest('publication',"SELECT key,value FROM state WHERE key='release'"),
+      records:digest("SELECT scope,id,revision,data FROM records WHERE scope IN ('entry','settings','type','term','layout','media') ORDER BY scope,id"),
+      history:digest("SELECT revision,scope,id,data FROM revisions WHERE scope IN ('entry','settings','type','term','layout','media') ORDER BY revision"),
+      publication:digest("SELECT key,value FROM state WHERE key='release'"),
       account:Object.fromEntries((db.prepare("SELECT key,value FROM state WHERE key LIKE 'owner%' OR key='engagement-secret' ORDER BY key").all() as {key:string;value:string}[]).filter(row=>!preservedAccountKeys||preservedAccountKeys.includes(row.key)).map(row=>[row.key,hash(row.value)])),
-      comments:db.prepare("SELECT 1 FROM sqlite_master WHERE name='article_comments'").get()?digest('comments',"SELECT * FROM article_comments ORDER BY id"):hash('[]'),
-      keys:['cli-token','account.key'].map(name=>existsSync(join(root,name))?hash(readFileSync(join(root,name))):null),
+      comments:db.prepare("SELECT 1 FROM sqlite_master WHERE name='article_comments'").get()?digest("SELECT * FROM article_comments ORDER BY id"):hash('[]'),
+      keys:['cli-token','account.key'].map(name=>existsSync(join(root,name))?fileHash(join(root,name)):null),
     };
   } finally {db.close();}
 }
@@ -36,7 +57,7 @@ export function validateRecovery(folder:string,root:string):RecoveryRecord {
   const value=json<RecoveryRecord>(join(folder,'recovery.json'));
   if(value.version!==1||value.root!==resolve(root)||value.kind!=='migration-recovery'||!Array.isArray(value.entries))throw new Error('恢复点不属于该网站。');
   noDirectoryLink(folder);noDirectoryLink(root);
-  for(const e of value.entries)if(hash(readFileSync(inside(folder,e.path)))!==e.hash)throw new Error('恢复点校验失败：'+e.path);
+  for(const e of value.entries)if(fileHash(inside(folder,e.path))!==e.hash)throw new Error('恢复点校验失败：'+e.path);
   return value;
 }
 export function recoverFiles(folder:string,root:string) {
@@ -62,10 +83,10 @@ export function recoverFiles(folder:string,root:string) {
   }
   for(const e of m.entries) {
     const destination=inside(root,e.path);
-    if(!journal.restored.includes(e.path)||!existsSync(destination)||hash(readFileSync(destination))!==e.hash) {
+    if(!journal.restored.includes(e.path)||!existsSync(destination)||fileHash(destination)!==e.hash) {
       mkdirSync(dirname(destination),{recursive:true});
       const temp=destination+'.restoring-'+journal.id;
-      writeFileSync(temp,readFileSync(inside(folder,e.path)));renameSync(temp,destination);
+      copyFileSync(inside(folder,e.path),temp);renameSync(temp,destination);
       journal.restored.push(e.path);atomic(journalFile,journal);
     }
   }

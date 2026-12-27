@@ -49,17 +49,37 @@ export function dropRange(doc: Document, root: HTMLElement, x: number, y: number
     range.collapse(true);
     return range;
   }
-  const selection = doc.defaultView?.getSelection();
-  if (selection?.rangeCount && root.contains(selection.anchorNode)) {
-    range = selection.getRangeAt(0).cloneRange();
-    range.collapse(false);
-    return range;
-  }
-  range = doc.createRange();
-  range.selectNodeContents(root);
-  range.collapse(false);
-  return range;
+  return selectionRange(doc, root);
 }
+export function bindFileDrop(root: HTMLElement, upload: (files: File[], range: Range) => void) {
+  const over = (event: DragEvent) => {
+    if (allowFileDrop(event)) root.classList.add('is-file-dragging');
+  };
+  const leave = () => root.classList.remove('is-file-dragging');
+  const drop = (event: DragEvent) => {
+    if (!hasDroppedFiles(event.dataTransfer)) return;
+    event.preventDefault(); event.stopPropagation(); leave();
+    upload(Array.from(event.dataTransfer!.files), dropRange(root.ownerDocument, root, event.clientX, event.clientY));
+  };
+  const paste = (event: ClipboardEvent) => {
+    const files = clipboardImages(event.clipboardData);
+    if (!files.length) return;
+    event.preventDefault(); event.stopPropagation();
+    upload(files, selectionRange(root.ownerDocument, root));
+  };
+  root.addEventListener('dragover', over);
+  root.addEventListener('dragleave', leave);
+  root.addEventListener('drop', drop, true);
+  root.addEventListener('paste', paste, true);
+  return () => {
+    leave();
+    root.removeEventListener('dragover', over);
+    root.removeEventListener('dragleave', leave);
+    root.removeEventListener('drop', drop, true);
+    root.removeEventListener('paste', paste, true);
+  };
+}
+
 type Insert = (row: any, file: File) => void | Promise<void>;
 interface FailedUpload {
   file: File;

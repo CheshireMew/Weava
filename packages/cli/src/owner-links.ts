@@ -1,8 +1,8 @@
+import { OwnerAccessLinks, ownerAccessUrl, acquireInstanceWriter, processAlive } from '@weava/core/maintenance';
+import { runtimePort } from '../../runtime-common/src/runtime-port.ts';
 import Database from 'better-sqlite3';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { OwnerAccessLinks, ownerAccessUrl } from '../../core/src/owner-access-links.ts';
-import { acquireInstanceWriter, processAlive } from '../../core/src/instance-access.ts';
 
 export function localOwnerStatus(root: string) {
   const file = join(root, 'weava.sqlite');
@@ -12,7 +12,7 @@ export function localOwnerStatus(root: string) {
 }
 export function localOwnerLink(root: string, mode: 'initialize' | 'reset', origin?: string, resetTwoFactor = false) {
   const config = JSON.parse(readFileSync(join(root, 'site.json'), 'utf8'));
-  const status = localOwnerStatus(root), base = origin ?? 'http://127.0.0.1:' + (config.port ?? 4322);
+  const status = localOwnerStatus(root), base = origin ?? 'http://127.0.0.1:' + runtimePort(root, config.port ?? 4322);
   // Validate the destination before revoking an earlier link.
   ownerAccessUrl(base, status.adminPath, '');
   const lease = acquireInstanceWriter(root);
@@ -33,8 +33,9 @@ export function ownerLinkCommand(root: string, action: 'setup-link' | 'reset-lin
 export async function checkedLocalOwnerLink(root:string,mode:'initialize'|'reset',origin?:string,resetTwoFactor=false) {
   const runtimeFile=join(root,'runtime.json');
   if(existsSync(runtimeFile)) {
-    const runtime=JSON.parse(readFileSync(runtimeFile,'utf8')) as {pid:number;status:string;port:number};
+    const runtime=JSON.parse(readFileSync(runtimeFile,'utf8')) as {pid:number;status:string;port:number;publicOrigin?:string};
     if(runtime.status!=='stopped'&&processAlive(runtime.pid)) {
+      origin ??= runtime.publicOrigin;
       let supported=false;
       try{const response=await fetch('http://127.0.0.1:'+runtime.port+'/api/admin/v1/session',{signal:AbortSignal.timeout(3000)});supported=response.ok&&(await response.json() as {accountLinks?:boolean}).accountLinks===true;}catch{}
       if(!supported)throw new Error('当前运行程序尚不支持一次性设置链接，或仍在启动。请更新并重新启动程序后再试；原账户未修改。');

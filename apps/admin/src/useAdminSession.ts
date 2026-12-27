@@ -70,3 +70,10 @@ export function useAdminSession(setError: (message: string) => void) {
   };
 }
 export type AdminSession = ReturnType<typeof useAdminSession>;
+
+export async function signOut(authentication:AdminSession, flush:()=>Promise<unknown>, clear:()=>void) {
+  await flush();
+  await api('logout',{});
+  clear();
+  authentication.setSession(current=>current ? {...current,authenticated:false} : current);
+}

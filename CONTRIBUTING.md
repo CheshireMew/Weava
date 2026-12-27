@@ -47,6 +47,14 @@ pnpm test tests/publication.test.ts
 node --import tsx scripts/foundation-check.ts --production --authoring --extensions --organization --maintenance --five-sites --upgrade
 ```
 
+Windows CI 使用 `node --import tsx scripts/verify.ts --managed` 在专用测试目录构建独立程序，并用它运行真实托管升级和停站演练。程序缺失或任一场景被跳过都会报错。普通单元检查不生成该程序。
+
+本地只检查托管升级时运行 `node --import tsx scripts/verify.ts --managed-only`。默认生成隔离程序，也可将 `WEAVA_TEST_PROGRAM` 指向同一版源码已构建的程序。浏览器和统计检查都支持这个变量。写作验收会重新编译当前编辑器，旧版升级专项因需要改动隔离程序而始终单独构建。使用 `WEAVA_TEST_OUTPUT` 指定测试目录。
+
+- `pnpm test:browser --writing-recovery` 验证发布、撤回、草稿恢复和重新登录。
+- `node --import tsx scripts/analytics-check.ts` 验证统计采集、分区、日期选择和导出。
+- `node --import tsx scripts/foundation-check.ts --production --video-network` 单独验证访客播放器。该检查通过无登录状态的 Chrome 访问外部视频和帖子，受第三方网络、地区和内容可用性影响。
+
 API 专项使用 `node --import tsx scripts/api-check.ts`，备份恢复专项使用 `node --import tsx scripts/backup-check.ts`。两者通过正式 HTTP 检查器编译测试服务，在 `WEAVA_TEST_OUTPUT` 指定的目录下新建独立站点和临时端口，验证后保留站点与报告；不要求启动、也不读取已有站点。`--help` 可无副作用查看范围。API 检查等待任务终态，并验证成功和受控失败后恢复设置及公开版本。细节见[运行文档](docs/operations.md)。
 
 `storage-growth-check.ts`、`schedule-interruption-check.ts` 以及其它旧的一次性检查脚本属于历史实施材料，不作为当前推荐验收入口；它们可能绑定特定站点、路径或旧构建，不能直接对现有站点运行。历史实施与验证证据见[完善计划](docs/completion-plan.md)。

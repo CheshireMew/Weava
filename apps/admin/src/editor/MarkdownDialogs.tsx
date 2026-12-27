@@ -33,7 +33,7 @@ export function MarkdownDialogs({
                   aria-label="链接地址"
                   value={commands.url}
                   onChange={(event) => commands.setUrl(event.target.value)}
-                  placeholder="https://…"
+                  placeholder={link.kind === 'video' ? '粘贴 YouTube、哔哩哔哩、X 或视频文件链接' : 'https://…'}
                   required
                 />
               </label>

@@ -4,6 +4,24 @@ import { Site } from '../packages/core/src/site.ts';
 import { executeManagedJob } from '../packages/core/src/managed-jobs.ts';
 import { createAdminDispatcher } from '../apps/web/src/api/dispatch.ts';
 
+it('commits a task once, rolls back its changes on error, and refuses late cancelled writes',()=>{
+  const site=new Site(join(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests','task-commit-'+crypto.randomUUID()));
+  try{
+    const job=site.createJob('storage-scan');
+    expect(()=>site.jobStore.commitResult(job.id,()=>{
+      site.store.setState('test-result','partial');
+      throw new Error('interrupted');
+    })).toThrow('interrupted');
+    expect(site.store.state('test-result')).toBeUndefined();
+    expect(site.job(job.id).status).toBe('queued');
+    const result=site.jobStore.commitResult(job.id,()=>({written:true}));
+    expect(site.jobStore.commitResult(job.id,()=>{throw new Error('replayed');})).toEqual(result);
+    const stopped=site.createJob('storage-scan');
+    site.jobStore.cancelJob(stopped.id);
+    expect(()=>site.jobStore.commitResult(stopped.id,()=>site.store.setState('test-result','late'))).toThrow(/取消/);
+    expect(site.store.state('test-result')).toBeUndefined();
+  }finally{site.close();}
+});
 it.each(['cancelled','failed'] as const)('exposes the same %s terminal state through the job and log APIs',async status=>{
   const site=new Site(join(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests','managed-job-'+crypto.randomUUID()));
   try{

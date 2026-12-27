@@ -47,7 +47,7 @@ function readPublicCatalog(db:Database.Database,release:Release,input:ContentQue
       const identity=releaseId(release);
       if(old?.release!==identity||old.query!==match){
         db.transaction(()=>{db.exec('CREATE TEMP TABLE IF NOT EXISTS weava_public_matches(id TEXT PRIMARY KEY,score REAL NOT NULL);DELETE FROM weava_public_matches;');
-          db.prepare('INSERT OR IGNORE INTO weava_public_matches SELECT m.entry_id,bm25(publication_fts) FROM publication_fts f JOIN publication_members m ON m.object_key=f.object_key WHERE publication_fts MATCH ? AND m.release_id=?').run(match,release.id);})();
+          db.prepare('INSERT OR IGNORE INTO weava_public_matches SELECT m.entry_id,bm25(publication_fts) FROM publication_fts f JOIN publication_members m ON m.object_key=f.object_key JOIN publication_sources s ON s.source=m.release_id WHERE publication_fts MATCH ? AND s.release_id=?').run(match,release.id);})();
         db.exec('DELETE FROM weava_public_match_state');db.prepare('INSERT INTO weava_public_match_state VALUES(?,?)').run(identity,match);
       }
       clauses.push('c.id IN (SELECT id FROM weava_public_matches)');

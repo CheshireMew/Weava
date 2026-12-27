@@ -37,6 +37,11 @@ export function publicationContentIssues(entry: Entry, definition?: ContentType)
     return hasNoteContent(entry.document) ? [] : [{path:'document',message:'先写点内容再发布。',code:'required'}];
   return entry.title.trim() ? [] : [{path:'title',message:'请填写标题。',code:'required'}];
 }
+export function assertContentBlocks(blocks: Block[], definition: Pick<ContentType, 'allowedBlocks'>) {
+  const blocked = contentBlockIssues(blocks, definition);
+  if (blocked.length)
+    throw new WeavaError(blocked.map((issue) => issue.message).join('；'), 400, blocked);
+}
 export function checkEntry(
   site: EntryValidationSite,
   value: unknown,

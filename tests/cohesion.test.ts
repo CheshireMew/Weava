@@ -195,3 +195,25 @@ it('dispatches typed operations with one validation boundary and keeps rollback 
   expect(site.release()?.id).toBe(first.id);
   expect(site.release()?.id).not.toBe(second.id);
 });
+
+it('distinguishes remote video paths from local media during publication and domain changes', () => {
+  const site = fixture();
+  const external = 'https://cdn.example.org/media/clips/demo.mp4';
+  const domain = 'https://weava.example.org';
+  expect([...mediaReferencesIn([
+    'a ' + external + ' /media/local.png',
+    '<img srcset="//cdn.example.org/media/remote.jpg 1x, /media/second.jpg 2x">',
+    '[audio](' + domain + '/media/same.mp3?download=1)',
+  ], domain)].sort()).toEqual(['/media/local.png', '/media/same.mp3', '/media/second.jpg']);
+  const settings = site.settings();
+  site.saveSettings({ ...settings.value, domain }, settings.revision);
+  site.saveEntry(entrySchema.parse({
+    id: 'remote-video', type: 'post', kind: 'content', title: 'Guest clip', path: '/clip/',
+    status: 'published', document: { version: 1, format: 'markdown', source: external },
+  }), null);
+  site.publish();
+  expect(site.release()?.entries.find(row => row.id === 'remote-video')?.html).toContain(external);
+  const current = site.settings();
+  site.saveSettings({ ...current.value, domain: new URL(external).origin }, current.revision);
+  expect(() => site.publish()).toThrow(/内容或媒体引用无效/);
+});

@@ -21,4 +21,4 @@ jobs:
           ./scripts/setup.ps1
       - name: Check types, regressions and compiled HTTP lifecycle
         shell: pwsh
-        run: node --import tsx scripts/verify.ts
+        run: node --import tsx scripts/verify.ts --managed

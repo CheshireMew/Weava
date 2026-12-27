@@ -154,8 +154,11 @@ export async function prepareMedia(
     },
   };
 }
-export async function uploadMedia(site: MediaFileSource, data: Buffer | string, name: string) {
+import {directWrite,type CommitWrite} from './job-receipts.ts';
+export async function uploadMedia(site: MediaFileSource, data: Buffer | string, name: string,commit:CommitWrite=directWrite) {
   const prepared = await prepareMedia(site, data, name);
-  const existing = site.media.get(prepared.id);
-  return site.media.put(prepared.id, prepared.value, existing?.revision ?? null, '上传');
+  return commit(()=>{
+    const existing = site.media.get(prepared.id);
+    return site.media.put(prepared.id, prepared.value, existing?.revision ?? null, '上传');
+  });
 }

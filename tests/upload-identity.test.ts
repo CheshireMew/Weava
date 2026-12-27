@@ -1,3 +1,4 @@
+import {uploadRequest} from '../apps/admin/src/upload-request.ts';
 // @vitest-environment happy-dom
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {defaultMediaUploadLimits} from '@weava/contracts';
@@ -59,4 +60,19 @@ it('cancels the real upload transport and never starts it after cancellation dur
   vi.stubGlobal('XMLHttpRequest',Request);const controller=new AbortController();
   const active=uploadFile(new File(['data'],'image.png'),()=>{},{signal:controller.signal});await Promise.resolve();
   expect(sent).toHaveLength(1);controller.abort();await expect(active).rejects.toThrow(/取消/);expect(sent[0].aborted).toBe(true);
+});
+
+it('signals an expired session once even when the import endpoint returns HTML', async () => {
+  const expired = vi.fn();
+  window.addEventListener('weava-session-expired', expired);
+  try {
+    vi.stubGlobal('XMLHttpRequest', class {
+      status=401; responseText='<html>Sign in</html>'; upload={}; onload!:()=>void;
+      open(){} setRequestHeader(){} send(){this.onload();}
+    });
+    await expect(uploadRequest(new File(['x'],'data.xml'), {
+      endpoint:'import/file',response:{parse:value=>value},onProgress:vi.fn(),
+    })).rejects.toMatchObject({status:401});
+    expect(expired).toHaveBeenCalledTimes(1);
+  } finally { window.removeEventListener('weava-session-expired', expired); }
 });

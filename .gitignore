@@ -18,3 +18,4 @@ dist.retained-*/
 cli-token
 account.key
 runtime.json
+/apps/admin/.impeccable/review/*.log

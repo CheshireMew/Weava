@@ -1,4 +1,5 @@
-import type {ContentType,Document,Entry} from './index.ts';
+import type {Document, Entry} from './entries.ts';
+import type {ContentType} from './content-types.ts';
 
 export function supportsDiscussion(entry?:Pick<Entry,'kind'|'template'>){return !!entry&&(entry.kind==='content'||entry.kind==='page'&&entry.template==='guestbook');}
 

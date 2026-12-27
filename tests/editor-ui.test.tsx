@@ -6,6 +6,7 @@ import { Editor } from '../apps/admin/src/Editor.tsx';
 import { importedDocument } from '../packages/core/src/imported-document.ts';
 import {renderDocument} from '../packages/core/src/documents.ts';
 import {load} from 'cheerio';
+import {pasteMarkdownAddress} from '../apps/admin/src/editor/markdown.ts';
 import {markdownFormats} from './fixtures/markdown.ts';
 import {api} from '../apps/admin/src/api.ts';
 import {$getRoot,$getSelection,$isNodeSelection,$isTextNode,CONTROLLED_TEXT_INSERTION_COMMAND,UNDO_COMMAND,KEY_BACKSPACE_COMMAND,KEY_ARROW_UP_COMMAND,KEY_ARROW_DOWN_COMMAND,KEY_ENTER_COMMAND} from 'lexical';
@@ -53,6 +54,124 @@ async function clickFormat(name: string) {
 async function input(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => {Object.getOwnPropertyDescriptor(element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(element, value); element.dispatchEvent(new Event('input', {bubbles: true}));});
 }
+
+async function pasteAddress(target: Element, url: string) {
+  const event = new Event('paste', {bubbles: true, cancelable: true});
+  Object.defineProperty(event, 'clipboardData', {value: {
+    files: [], items: [], types: ['text/plain'], getData: (type: string) => type === 'text/plain' ? url : '',
+  }});
+  await act(async () => {target.dispatchEvent(event);});
+  return event.defaultPrevented;
+}
+
+it('embeds rich-text video pastes, switches back and forth, and keeps inline pastes linked', async () => {
+  const url = 'https://youtu.be/M7lc1UVf-VE?t=23&si=share', changed = vi.fn(), error = vi.fn();
+  function Harness() {
+    const [value, setValue] = useState({version: 1 as const, format: 'markdown' as const, source: ''});
+    return <Editor value={value} onChange={next => {changed(next); setValue(next as typeof value);}} onMedia={async () => null} onError={error}/>;
+  }
+  await act(async () => root.render(<Harness/>));
+  const editable = host.querySelector<HTMLElement>('.visual-editor')!, editor = (editable as any).__lexicalEditor;
+  await act(async () => {editable.focus(); editor.update(() => $getRoot().selectStart(), {discrete: true});});
+  expect(await pasteAddress(editable, url)).toBe(true);
+  expect(editable.querySelector('iframe')?.getAttribute('src')).toBe('https://www.youtube.com/embed/M7lc1UVf-VE?start=23');
+  expect(changed.mock.lastCall?.[0].source.trim()).toBe(url);
+  await act(async () => editable.querySelector<HTMLButtonElement>('.video-edit-actions button')!.click());
+  expect(editable.querySelector('iframe')).toBeNull();
+  expect(load(renderDocument(changed.mock.lastCall![0]))('a').attr('href')).toBe(url);
+  await act(async () => {editable.querySelector('a')!.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true}));});
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.editor-link-preview button')].find(button => button.textContent === '转为播放器')!.click());
+  expect(editable.querySelectorAll('iframe')).toHaveLength(1);
+  await act(async () => {editor.update(() => $getRoot().selectEnd(), {discrete: true}); editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, '见原文 ');});
+  expect(await pasteAddress(editable, url)).toBe(true);
+  expect(editable.querySelector('p a')?.getAttribute('href')).toBe(url);
+  const html = load(renderDocument(changed.mock.lastCall![0]));
+  expect(html('iframe')).toHaveLength(1);
+  expect(html('p a').attr('href')).toBe(url);
+  await clickFormat('切换为 Markdown');
+  expect(host.querySelector('textarea')!.value).toContain(url);
+  await clickFormat('切换为富文本');
+  expect(host.querySelectorAll('iframe')).toHaveLength(1);
+  expect(host.querySelector('.visual-editor p a')?.getAttribute('href')).toBe(url);
+  expect(error).not.toHaveBeenCalled();
+});
+
+it('previews a Markdown video at the caret, toggles without losing the link and leaves code untouched', async () => {
+  const url = 'https://www.bilibili.com/video/BV1nzUYzvEFN?p=2&t=30', changed = vi.fn(), error = vi.fn();
+  function Harness() {
+    const [value, setValue] = useState({version: 1 as const, format: 'markdown' as const, source: '前文\n\n后文\n\n~~~\n\n~~~'});
+    return <Editor value={value} onChange={next => {changed(next); setValue(next as typeof value);}} onMedia={async () => null} onError={error}/>;
+  }
+  await act(async () => root.render(<Harness/>));
+  await clickFormat('切换为 Markdown');
+  const field = host.querySelector('textarea')!;
+  field.setSelectionRange(3, 3);
+  expect(await pasteAddress(field, url)).toBe(true);
+  expect(field.value).toContain('前文\n\n' + url + '\n\n后文');
+  expect(host.querySelector('iframe')?.getAttribute('src')).toContain('bvid=BV1nzUYzvEFN&autoplay=0&p=2&t=30');
+  await act(async () => host.querySelector<HTMLButtonElement>('.markdown-video button')!.click());
+  expect(host.querySelector('iframe')).toBeNull();
+  expect(load(renderDocument(changed.mock.lastCall![0]))('a').attr('href')).toBe(url);
+  await act(async () => host.querySelector<HTMLButtonElement>('.markdown-video button')!.click());
+  expect(host.querySelector('iframe')).not.toBeNull();
+  const code = field.value.indexOf('~~~') + 4;
+  field.setSelectionRange(code, code);
+  expect(await pasteAddress(field, url)).toBe(false);
+  field.setSelectionRange(2, 2);
+  expect(await pasteAddress(field, url)).toBe(true);
+  expect(field.value.startsWith('前文<' + url + '>')).toBe(true);
+  expect(host.querySelector('.markdown-video')).toBeNull();
+  await clickFormat('切换为富文本');
+  expect(host.querySelectorAll('iframe')).toHaveLength(1);
+  expect(host.querySelector('p a')?.getAttribute('href')).toBe(url);
+  expect(error).not.toHaveBeenCalled();
+});
+
+it('keeps pending CodeMirror edits when pasting a video and undoing it', async () => {
+  const original = '长文'.repeat(21000), url = 'https://x.com/test/status/1891234567890123456';
+  function Harness() {
+    const [source, setSource] = useState(original);
+    return <MarkdownEditor source={source} onChange={setSource} onMode={() => {}} onMedia={async () => null} onDrop={() => {}} compact={false} snippets={false} uploading={false} onError={vi.fn()}/>;
+  }
+  await act(async () => root.render(<Harness/>));
+  for (let i = 0; i < 50 && !host.querySelector('.cm-content'); i++) await act(async () => {await new Promise(resolve => setTimeout(resolve, 10));});
+  const field = host.querySelector<HTMLElement>('.cm-content')!, code = EditorView.findFromDOM(field)!;
+  const insert = '补充内容\n\n';
+  await act(async () => code.dispatch({changes: {from: original.length, insert}, selection: {anchor: original.length + insert.length}}));
+  expect(await pasteAddress(field, url)).toBe(true);
+  expect(code.state.doc.toString().endsWith(insert + url)).toBe(true);
+  expect(host.querySelector('iframe')?.getAttribute('data-provider')).toBe('x');
+  await clickFormat('撤销');
+  expect(code.state.doc.toString().endsWith(insert)).toBe(true);
+  expect(host.querySelector('iframe')).toBeNull();
+});
+
+it.each(['富文本', 'Markdown'])('uses the same video recognition in the %s insert menu', async mode => {
+  const changed = vi.fn(), error = vi.fn();
+  function Harness() {
+    const [value, setValue] = useState({version: 1 as const, format: 'markdown' as const, source: '正文'});
+    return <Editor value={value} onChange={next => {changed(next); setValue(next as typeof value);}} onMedia={async () => null} onError={error}/>;
+  }
+  await act(async () => root.render(<Harness/>));
+  if (mode === 'Markdown') {
+    await clickFormat('切换为 Markdown');
+    host.querySelector('textarea')!.setSelectionRange(2, 2);
+  } else {
+    const editor = (host.querySelector('.visual-editor') as any).__lexicalEditor;
+    await act(async () => editor.update(() => $getRoot().selectEnd(), {discrete: true}));
+  }
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="插入媒体"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="插入视频"]')!.click());
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="链接地址"]')!;
+  await input(field, 'youtube.com/shorts/M7lc1UVf-VE');
+  await act(async () => {field.form!.dispatchEvent(new Event('submit', {bubbles:true, cancelable:true}));});
+  expect(host.querySelector('iframe.is-vertical')?.getAttribute('src')).toBe('https://www.youtube.com/embed/M7lc1UVf-VE');
+  const html = load(renderDocument(changed.mock.lastCall![0]));
+  expect(html('p').text()).toContain('正文');
+  expect(html('iframe.is-vertical')).toHaveLength(1);
+  expect(html('a').attr('href')).toBe('https://youtube.com/shorts/M7lc1UVf-VE');
+  expect(error).not.toHaveBeenCalled();
+});
 it('coalesces native Lexical typing without serializing the document per input and flushes on save or blur',async()=>{
  const original=importedDocument('<p>'+('长文内容。'.repeat(9000))+'</p>'),changed=vi.fn(),error=vi.fn();
  let prepare!:()=>Promise<void>;
@@ -686,4 +805,12 @@ it('opens media editing outside the document and saves only confirmed dialog cha
   expect(document.querySelector('dialog[aria-label="编辑媒体"]')).toBeNull();
   expect(host.querySelector('figcaption')?.textContent).toBe('新的图注');
   expect(changed.mock.lastCall?.[0].source).toContain('新的图注'); expect(changed.mock.lastCall?.[0].source).not.toContain('保存修改');
+});
+
+it('uses the actual paste position when the same video autolink already occurs on the line',()=>{
+ const url='https://youtu.be/M7lc1UVf-VE';
+ const text='<'+url+'> `code HERE`';
+ const at=text.indexOf('HERE');
+ expect(pasteMarkdownAddress(text,{start:at,end:at},url)).toBeUndefined();
+ expect(pasteMarkdownAddress(text,{start:text.length,end:text.length},url)?.source).toBe(text+'<'+url+'>');
 });

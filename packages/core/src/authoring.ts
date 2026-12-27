@@ -24,12 +24,13 @@ import { renderDocument } from './documents.ts';
 import { normalizePath } from './paths.ts';
 import { writingSnippetSchema } from '@weava/contracts';
 
-export const contentViews = (site: AuthoringSite) => site.entryStore.authoringList('content-view');
-export const creationTemplates = (site: AuthoringSite) =>
+type AuthoringStore = Pick<AuthoringSite, 'entryStore'>;
+export const contentViews = (site: AuthoringStore) => site.entryStore.authoringList('content-view');
+export const creationTemplates = (site: AuthoringStore) =>
   site.entryStore.authoringList('creation-template');
-export const writingSnippets = (site: AuthoringSite) =>
+export const writingSnippets = (site: AuthoringStore) =>
   site.entryStore.authoringList('writing-snippet');
-export function saveWritingSnippet(site: AuthoringSite, input: unknown, revision: number | null) {
+export function saveWritingSnippet(site: AuthoringStore, input: unknown, revision: number | null) {
   const value = writingSnippetSchema.parse(input);
   renderDocument({ version: 1, format: 'markdown', source: value.source });
   return site.entryStore.saveAuthoring('writing-snippet', value.id, value, revision);
@@ -51,13 +52,13 @@ export function structuredBody(value: unknown) {
   ];
 }
 
-export function saveContentView(site: AuthoringSite, input: unknown, revision: number | null) {
+export function saveContentView(site: AuthoringStore, input: unknown, revision: number | null) {
   const value = contentViewSchema.parse(input);
   queryDrafts(site, { ...value.query, page: 1, pageSize: 1 });
   return site.entryStore.saveAuthoring('content-view', value.id, value, revision);
 }
 
-export function saveCreationTemplate(site: AuthoringSite, input: unknown, revision: number | null) {
+export function saveCreationTemplate(site: EntryValidationSite & AuthoringStore, input: unknown, revision: number | null) {
   const value = creationTemplateSchema.parse(input);
   // Check initial values through the entry path without creating a document or revision.
   prepareEntryCandidate(

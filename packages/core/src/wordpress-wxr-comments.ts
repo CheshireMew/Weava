@@ -2,8 +2,11 @@ import { WeavaError } from '@weava/contracts';
 import { digest } from '../../runtime-common/src/identity.ts';
 import type { Site } from './site.ts';
 import type { convertWxr } from './wordpress-wxr-conversion.ts';
+
+type CommentImportSite = Pick<Site, 'store'>;
+
 type WxrComment = ReturnType<typeof convertWxr>['comments'][number];
-function existingComment(site: Pick<Site, 'store'>, comment: WxrComment, message: string) {
+function existingComment(site: CommentImportSite, comment: WxrComment, message: string) {
   const old = site.store.raw
     .prepare('SELECT entry_id,author,body,status,created_at FROM article_comments WHERE id=?')
     .get(comment.id) as
@@ -20,7 +23,7 @@ function existingComment(site: Pick<Site, 'store'>, comment: WxrComment, message
     throw new WeavaError(message, 409, { id: comment.id });
   return !!old;
 }
-export function checkWxrComments(site: Pick<Site, 'store'>, comments: WxrComment[]) {
+export function checkWxrComments(site: CommentImportSite, comments: WxrComment[]) {
   const ids = new Set<string>();
   for (const comment of comments) {
     if (!/\d+$/.test(comment.id) || ids.has(comment.id))
@@ -30,7 +33,7 @@ export function checkWxrComments(site: Pick<Site, 'store'>, comments: WxrComment
   }
 }
 /** The caller owns the transaction, shared with content and media import. */
-export function writeWxrComments(site: Pick<Site, 'store'>, comments: WxrComment[]) {
+export function writeWxrComments(site: CommentImportSite, comments: WxrComment[]) {
   let count = 0;
   for (const comment of comments) {
     if (existingComment(site, comment, '来源评论与已有评论不同，未写入导入内容。')) continue;

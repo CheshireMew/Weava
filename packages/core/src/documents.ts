@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { renderCode } from './code-blocks.ts';
 import { BoundedCache } from './cache.ts';
 import {writingStyles} from '../../runtime-common/src/writing-format.ts';
+import {videoLink, playerPermissions, playerSandbox, webAddress} from '../../runtime-common/src/video-links.ts';
 const documentCache=new BoundedCache<string,string>(256,16*1024*1024);
 const outlineCache=new BoundedCache<string,{html:string;items:{id:string;title:string;level:number}[]}>(256,16*1024*1024);
 import { escapeHtml as escape } from '../../runtime-common/src/html.ts';
@@ -155,6 +156,22 @@ export function renderDocument(document: Document): string {
   );
   const $ = load(html, null, false),
     counts = new Map<string, number>();
+  // Both Markdown and Lexical store the original address. Only a player
+  // constructed here gets provider permissions, never an authored iframe.
+  $('video[src]').each((_index, element) => {
+    const media = $(element), url = webAddress(media.attr('src')!);
+    if (!url || media.parents('a').length) return;
+    const video = videoLink(url);
+    const source = $('<a class="weava-video-source" target="_blank" rel="noopener noreferrer">打开原链接 ↗</a>').attr('href', url);
+    media.after(source);
+    if (!video || video.provider === 'file') return;
+    media.replaceWith($('<iframe allowfullscreen loading="lazy"></iframe>').attr({
+      class: 'weava-player' + (video.vertical ? ' is-vertical' : ''),
+      'data-provider': video.provider,
+      title: video.title, src: video.player, sandbox: playerSandbox,
+      allow: playerPermissions, referrerpolicy: 'strict-origin-when-cross-origin',
+    }));
+  });
   // Several notes can share a timeline; their footnote targets must remain local.
   const noteIds = new Map<string, string>();
   $('.footnote-ref a[id],.footnote-item[id]').each((_, element) => {

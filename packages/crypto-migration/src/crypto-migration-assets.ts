@@ -1,41 +1,26 @@
+import { digestFile } from '@weava/core/runtime';
+import { type Site } from '@weava/core/site';
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { walk } from '../../runtime-common/src/files.ts';
 import { digest } from '../../runtime-common/src/identity.ts';
 import { read, type CryptoMigrationSource } from './crypto-migration-source.ts';
-import type { Site } from '../../core/src/site.ts';
-export function prepareCryptoMedia(input: CryptoMigrationSource) {
-  const { source, target, publicRoot } = input;
-  // Public and unpublished media must exist before publication validation.
-  for (const file of walk(join(source, 'public/media')).filter(
-    (f) => !/\.(mp4|m4v|mov|webm)$/i.test(f),
-  )) {
-    const destination = join(target, 'media', relative(join(source, 'public/media'), file));
-    mkdirSync(resolve(destination, '..'), { recursive: true });
-    if (!existsSync(destination)) copyFileSync(file, destination);
-  }
-  for (const file of walk(join(publicRoot, 'media'))) {
-    const destination = join(target, 'media', relative(join(publicRoot, 'media'), file));
-    mkdirSync(resolve(destination, '..'), { recursive: true });
-    if (!existsSync(destination)) copyFileSync(file, destination);
-  }
-}
-export function archiveCryptoAssets(input: CryptoMigrationSource) {
+export function stageCryptoAssets(input: CryptoMigrationSource, stage: string) {
   const { source, target, publicRoot, capture } = input;
-  // Copy actual runtime assets. Videos remain remote references; no hard links to the source.
-  for (const file of walk(publicRoot).filter(
-    (f) => !f.endsWith('index.html') && !/\.(mp4|m4v|mov|webm)$/i.test(f),
-  )) {
-    const relativePath = relative(publicRoot, file);
-    const destination = relativePath.startsWith('media')
-      ? join(target, relativePath)
-      : join(target, 'themes/crypto', relativePath);
-    mkdirSync(resolve(destination, '..'), { recursive: true });
-    if (
-      !existsSync(destination) ||
-      digest(readFileSync(destination)) !== digest(readFileSync(file))
-    )
-      copyFileSync(file, destination);
+  const files = new Map<string, string>();
+  const media = join(source, 'public/media');
+  const video = /\.(mp4|m4v|mov|webm)$/i;
+  for (const file of walk(media)) {
+    const path = join('media', relative(media, file));
+    if (!video.test(file) && !existsSync(join(target, path))) files.set(path, file);
+  }
+  for (const file of walk(publicRoot)) {
+    if (file.endsWith('index.html') || video.test(file)) continue;
+    const path = relative(publicRoot, file);
+    files.set(
+      path.startsWith('media/') || path.startsWith('media\\') ? path : join('themes/crypto', path),
+      file,
+    );
   }
   const archiveFiles = [
     ...walk(join(source, 'content')),
@@ -43,9 +28,8 @@ export function archiveCryptoAssets(input: CryptoMigrationSource) {
     ...walk(join(source, '.cms/management')),
   ].filter((f) => !f.endsWith('.pyc'));
   for (const file of archiveFiles) {
-    const destination = join(target, 'imports/legacy', relative(source, file));
-    mkdirSync(resolve(destination, '..'), { recursive: true });
-    if (!existsSync(destination)) copyFileSync(file, destination);
+    const path = join('imports/legacy', relative(source, file));
+    if (!existsSync(join(target, path))) files.set(path, file);
   }
   for (const name of [
     'video-sources.json',
@@ -54,14 +38,18 @@ export function archiveCryptoAssets(input: CryptoMigrationSource) {
     'link-overrides.json',
   ]) {
     const file = join(source, 'content', name);
-    if (existsSync(file)) copyFileSync(file, join(target, 'imports', name));
+    if (existsSync(file)) files.set(join('imports', name), file);
   }
   if (existsSync(join(capture, 'equity-rules.json')))
-    copyFileSync(join(capture, 'equity-rules.json'), join(target, 'imports/equity-rules.json'));
-  copyFileSync(
-    join(publicRoot, 'equity-catalog.json'),
-    join(target, 'imports/public-stock-snapshot.json'),
-  );
+    files.set('imports/equity-rules.json', join(capture, 'equity-rules.json'));
+  files.set('imports/public-stock-snapshot.json', join(publicRoot, 'equity-catalog.json'));
+  for (const [path, file] of files) {
+    const existing = join(target, path);
+    if (existsSync(existing) && digestFile(existing) === digestFile(file)) continue;
+    const destination = join(stage, path);
+    mkdirSync(resolve(destination, '..'), { recursive: true });
+    copyFileSync(file, destination);
+  }
 }
 export function registerCryptoMedia(site: Site, input: CryptoMigrationSource) {
   const { source, target } = input;

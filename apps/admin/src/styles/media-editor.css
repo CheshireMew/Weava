@@ -33,6 +33,26 @@
 .editor-media-edit { position: absolute; right: 8px; bottom: 8px; width: 32px; height: 32px; min-height: 32px; padding: 7px; border: 1px solid #0002; border-radius: 7px; background: #fffffff2; color: var(--ink); box-shadow: 0 1px 5px #0002; }
 .editor-media-edit:hover { background: #fff; }
 .editor-media-preview.is-video .editor-media-edit { top: 8px; bottom: auto; }
+.editor-media-preview.is-video { width: 100%; }
+.editor-media-preview.is-video:has(.video-edit-actions) .editor-media-edit { top: auto; bottom: 0; right: 0; border: 0; box-shadow: none; background: transparent; }
+.editor-media-preview .video-edit-actions { padding-right: 40px; }
+.video-edit-actions { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-top: 6px; font: 13px/1.5 var(--font-ui, sans-serif); color: var(--ink-secondary); }
+.video-edit-actions a { color: inherit; text-underline-offset: 3px; }
+.video-edit-actions button, .markdown-video > button { padding: 3px 0; min-height: 28px; border: 0; border-radius: 0; background: transparent; color: var(--accent); font: 13px/1.5 var(--font-ui, sans-serif); }
+.video-edit-actions button:hover, .markdown-video > button:hover { text-decoration: underline; }
+.markdown-workspace { container-type: inline-size; display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.markdown-source { flex: 1 1 0; min-width: 0; }
+.markdown-video { width: 47%; min-width: 0; }
+.markdown-video:has(> button) { width: auto; }
+.markdown-video video { display: block; width: 100%; max-height: 55dvh; }
+.markdown-video iframe { max-height: 55dvh; }
+.markdown-video iframe.is-vertical { max-width: min(100%, 31dvh); }
+.modal.video-preview-dialog { width: min(860px, 95vw); padding: 12px; max-height: 94dvh; }
+.video-preview-dialog .video-edit-actions { justify-content: space-between; }
+@container (max-width: 659px) {
+  .markdown-video, .markdown-video:has(> button) { width: 100%; order: -1; }
+  .markdown-source:has(+ .markdown-video) .markdown-editor { min-height: 30dvh; }
+}
 .editor-media-preview.is-audio, .editor-media-preview.is-file { display: inline-flex; align-items: center; gap: 8px; }
 .editor-media-preview.is-audio > audio { min-width: 0; }
 .editor-media-preview.is-audio .editor-media-edit, .editor-media-preview.is-file .editor-media-edit { position: static; flex-shrink: 0; }

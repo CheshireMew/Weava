@@ -8,6 +8,7 @@ export {digest as hash} from '../../runtime-common/src/identity.ts';
 import {digest as hash} from '../../runtime-common/src/identity.ts';
 export {atomicJson as atomic} from '../../runtime-common/src/files.ts';
 import {atomicJson as atomic} from '../../runtime-common/src/files.ts';
+import {canonicalPath as canonical} from '../../runtime-common/src/paths.ts';
 export {inside,within,canonicalPath as canonical} from '../../runtime-common/src/paths.ts';
 export function json<T=any>(path:string):T{return JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));}
 export function installationRoot(explicit?:string){
@@ -34,7 +35,21 @@ export function programFor(installation:Installation,id?:string,verifyFiles=true
 }
 export function siteRoot(installation:Installation,selector:string){
   const found=installation.sites[selector];if(found)return found.root;
-  const root=resolve(selector);if(!existsSync(join(root,'site.json')))throw new Error('网站未登记或目录不存在：'+selector);return root;
+  const root=resolve(selector);
+  const registered=Object.values(installation.sites).find(site=>canonical(site.root)===canonical(root));
+  if(registered)return registered.root;
+  if(!existsSync(join(root,'site.json')))throw new Error('网站未登记或目录不存在：'+selector);return root;
+}
+export function assertSiteIdentity(install: Installation, root: string, id: string, registered = false) {
+  noDirectoryLink(root);
+  const site = json(join(root, 'site.json'));
+  const match = install.sites[id], target = canonical(root);
+  if ((site.id && site.id !== id) || (match && canonical(match.root) !== target) ||
+      Object.entries(install.sites).some(([key, record]) => key !== id && canonical(record.root) === target))
+    throw new Error('网站编号与登记目录不一致，未操作网站。');
+  if (registered && (!match || site.version !== 2 || site.id !== id))
+    throw new Error('只支持更新已登记的 v2 网站，请先明确使用 site adopt 接管。');
+  return site;
 }
 export function descriptor(root:string):SiteDescriptor{return siteDescriptorSchema.parse(json(join(root,'site.json')));}
 export function deployment(root:string):Deployment{return deploymentSchema.parse(json(join(root,'program.json')));}

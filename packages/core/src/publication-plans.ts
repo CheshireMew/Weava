@@ -1,3 +1,4 @@
+import type { PublicationSite } from './publication-context.ts';
 import {
   publicationPlanInputSchema,
   WeavaError,
@@ -15,9 +16,16 @@ import {
   readPublicationCandidate,
 } from './publication.ts';
 import type { Site } from './site.ts';
+
+type PlanStore = Pick<Site, 'store'>;
+
 const definition = publicationPlanInputSchema;
-export const publicationPlans = (site: Site) => site.store.list('publication-plan');
-export function planOptions(site: Site, plan: z.infer<typeof definition>): PublishOptions {
+export const publicationPlans = (site: PlanStore) => site.store.list('publication-plan');
+// Preserve the two-argument API for callers of the original core entry point.
+export function planOptions(_site: unknown, plan: z.infer<typeof definition>): PublishOptions {
+  return publicationPlanOptions(plan);
+}
+export function publicationPlanOptions(plan: z.infer<typeof definition>): PublishOptions {
   const ids: string[] = [],
     versions: Record<string, number> = {},
     withdrawIds: string[] = [],
@@ -36,18 +44,20 @@ export function planOptions(site: Site, plan: z.infer<typeof definition>): Publi
   }
   return { scope: 'entries', ids, versions, withdrawIds, withdrawRevisions, label: plan.name };
 }
+import {directWrite,type CommitWrite} from './job-receipts.ts';
 export function savePublicationPlan(
-  site: Site,
+  site: PublicationSite,
   input: unknown,
   revision: number | null,
   clock = Date.now(),
+  commit:CommitWrite=directWrite,
 ) {
   const plan = definition.parse(input);
   if (plan.dueAt && (!Number.isFinite(Date.parse(plan.dueAt)) || Date.parse(plan.dueAt) <= clock))
     throw new WeavaError('计划执行时间需要晚于当前时间。');
   if (plan.dueAt) plan.dueAt = new Date(plan.dueAt).toISOString();
-  const prepared = preparePublication(site, planOptions(site, plan));
-  return site.store.raw
+  const prepared = preparePublication(site, publicationPlanOptions(plan));
+  return commit(()=>site.store.raw
     .transaction(() => {
       assertPublicationCurrent(site, prepared);
       const current = site.store.get('publication-plan', plan.id);
@@ -75,14 +85,14 @@ export function savePublicationPlan(
         '保存发布计划',
       );
     })
-    .immediate();
+    .immediate());
 }
-export function reviewPublicationPlan(site: Site, id: string, revision: number) {
+export function reviewPublicationPlan(site: Pick<Site, 'previewPublication' | 'store'>, id: string, revision: number) {
   const row = requireRunnablePlan(site, id, revision);
-  return { plan: row, review: site.previewPublication(planOptions(site, row.value)) };
+  return { plan: row, review: site.previewPublication(publicationPlanOptions(row.value)) };
 }
 export async function runPublicationPlan(
-  site: Site,
+  site: PublicationSite,
   id: string,
   revision: number,
   validate: (release: Release) => Promise<void>,
@@ -90,7 +100,7 @@ export async function runPublicationPlan(
   jobId?: string,
 ) {
   const row = requireRunnablePlan(site, id, revision);
-  const expected = planOptions(site, row.value);
+  const expected = publicationPlanOptions(row.value);
   if (options) {
     if (options.baseReleaseId !== (site.store.state('release') ?? null))
       throw new WeavaError('计划预检已变化，请重新检查。', 409);
@@ -125,7 +135,7 @@ export async function runPublicationPlan(
   );
   return { releaseId: release.id, entries: release.entries.length };
 }
-export function cancelPublicationPlan(site: Site, id: string, revision: number) {
+export function cancelPublicationPlan(site: PlanStore, id: string, revision: number) {
   const row = site.store.get('publication-plan', id);
   if (
     !row ||
@@ -142,7 +152,7 @@ export function cancelPublicationPlan(site: Site, id: string, revision: number) 
   );
 }
 export async function runPublicationPlans(
-  site: Site,
+  site: PublicationSite,
   validate: (release: Release) => Promise<void>,
   clock = Date.now(),
 ) {
@@ -160,7 +170,7 @@ export async function runPublicationPlans(
   return { completed, failed };
 }
 
-export function publicationPlanEntry(site: Site, id: string) {
+export function publicationPlanEntry(site: Pick<Site, 'release' | 'store'>, id: string) {
   const row = site.store.get('entry', id);
   if (!row) throw new WeavaError('内容不存在。', 404);
   return {
@@ -170,7 +180,7 @@ export function publicationPlanEntry(site: Site, id: string) {
     publishedRevision: site.release()?.entries.find((entry) => entry.id === id)?.revisionId,
   };
 }
-export function requireRunnablePlan(site: Pick<Site, 'store'>, id: string, revision: number) {
+export function requireRunnablePlan(site: PlanStore, id: string, revision: number) {
   const row = site.store.get('publication-plan', id);
   if (
     !row ||

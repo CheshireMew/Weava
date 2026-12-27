@@ -1,16 +1,16 @@
-import { WeavaError } from '@weava/contracts';
-import { mkdirSync } from 'node:fs';
+import { extension } from '@weava/core/extensions';
+import { checkImportedRecords, inspectMigrationTarget, pendingImport, recoverImportFiles, withImportFiles, publishImport } from '@weava/core/migration';
+import { withInstanceMaintenance } from '@weava/core/maintenance';
+import { Site } from '@weava/core/site';
+import { WeavaError, type Entry } from '@weava/contracts';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicJson } from '../../runtime-common/src/files.ts';
 import { now } from '../../runtime-common/src/identity.ts';
 import { importCryptoAnalytics } from './crypto-migration-analytics.ts';
+import { registerCryptoMedia, stageCryptoAssets } from './crypto-migration-assets.ts';
 import {
-  archiveCryptoAssets,
-  prepareCryptoMedia,
-  registerCryptoMedia,
-} from './crypto-migration-assets.ts';
-import {
-  importCryptoHiddenContent,
+  collectCryptoDrafts,
   importCryptoPublicContent,
   restoreCryptoDrafts,
 } from './crypto-migration-content.ts';
@@ -23,8 +23,6 @@ import {
   type MigrationIssue,
 } from './crypto-migration-records.ts';
 import { prepareCryptoMigration } from './crypto-migration-source.ts';
-import { withInstanceMaintenance } from '../../core/src/instance-access.ts';
-import { Site } from '../../core/src/site.ts';
 
 export async function migrateCrypto(
   source: string,
@@ -34,46 +32,94 @@ export async function migrateCrypto(
 ) {
   const input = prepareCryptoMigration(source, target, capture, dryRun);
   const { plan } = input;
-  if (dryRun) return { ...plan, dryRun: true };
+  const compatibility: { id: string; path: string; mode: string }[] = [];
+  const entries: { value: Entry; hash: string }[] = [];
+  const collect = (value: Entry, hash: string) => {
+    entries.push({ value, hash });
+  };
+  importCryptoPublicContent(input, collect, compatibility);
+  const publicIds = new Set(entries.map((row) => row.value.id));
+  collectCryptoDrafts(input, publicIds, collect);
+  const ids = entries.map((row) => row.value.id);
+  const preflight = () =>
+    inspectMigrationTarget(target, (get) => checkImportedRecords(get, ids, 'settings'));
+  if (dryRun) {
+    if (existsSync(pendingImport(target)))
+      throw new WeavaError('上次迁移中断，请先重新执行原迁移恢复目标站。', 409);
+    preflight();
+    return { ...plan, dryRun: true };
+  }
   return withInstanceMaintenance(target, async () => {
+    if (existsSync(pendingImport(target))) {
+      const previous = new Site(target);
+      try {
+        recoverImportFiles(previous);
+      } finally {
+        previous.close();
+      }
+    }
+    preflight();
     const site = new Site(target);
-    const imported: MigratedEntry[] = [],
-      conflicts: MigrationIssue[] = [],
-      compatibility: { id: string; path: string; mode: string }[] = [];
-    mkdirSync(join(target, 'imports'), { recursive: true });
     try {
-      importCryptoSettings(site, input, conflicts);
-      const put = cryptoEntryWriter(site, imported, conflicts);
-      importCryptoPublicContent(input, put, compatibility);
-      prepareCryptoMedia(input);
-      if (conflicts.length) throw new WeavaError('目标存在修改，迁移停止发布。', 409, conflicts);
-      await installCryptoExtension(site, target);
-      if (imported.some((item) => !item.unchanged))
-        site.publish({ label: '从加密网站迁移公开版本' });
-      restoreCryptoDrafts(site, input, put);
-      archiveCryptoAssets(input);
-      const historyCount = importCryptoHistory(site, input, conflicts);
-      await importCryptoAnalytics(source, target);
-      importCryptoHiddenContent(site, input);
-      registerCryptoMedia(site, input);
-      atomicJson(join(target, 'site.json'), { version: 1, port: 4323 });
-      const report = {
-        ...plan,
-        imported,
-        compatibility,
-        conflicts,
-        historyCount,
-        completedAt: now(),
-        sourceUnchanged: true,
-      };
-      atomicJson(join(target, 'imports/migration-report.json'), report);
-      return {
-        ...plan,
-        imported: imported.length,
-        compatibility: compatibility.length,
-        historyCount,
-        conflicts,
-      };
+      return await withImportFiles(
+        site,
+        async (stage) => {
+          mkdirSync(join(stage, 'imports'), { recursive: true });
+          if (!existsSync(join(target, 'site.json')))
+            atomicJson(join(stage, 'site.json'), { version: 1, port: 4323 });
+          stageCryptoAssets(input, stage);
+          await installCryptoExtension(target, stage);
+          await importCryptoAnalytics(source, stage, target);
+        },
+        async () => {
+          await extension(site, {}, { mode: 'worker' });
+        },
+        () => {
+          checkImportedRecords((scope, id) => site.store.get(scope, id), ids, 'settings');
+          const imported: MigratedEntry[] = [],
+            conflicts: MigrationIssue[] = [];
+          const settings = importCryptoSettings(site, input);
+          const put = cryptoEntryWriter(site, imported);
+          for (const { value, hash } of entries) put(value, hash);
+          const changed = new Set(imported.filter((row) => !row.unchanged).map((row) => row.id));
+          const toPublish = [...changed].filter((id) => publicIds.has(id));
+          const previous = site.release();
+          const withdrawIds = (previous?.entries ?? [])
+            .filter((row) => changed.has(row.id) && !publicIds.has(row.id))
+            .map((row) => row.id);
+          if (settings || toPublish.length || withdrawIds.length || !previous)
+            publishImport(site, {
+              ids: toPublish,
+              withdrawIds,
+              settings,
+              label: '从加密网站迁移公开版本',
+            });
+          restoreCryptoDrafts(site, input, new Set(toPublish));
+          const historyCount = importCryptoHistory(site, input, conflicts);
+          if (conflicts.length)
+            throw new WeavaError('无法完整导入历史，迁移已取消。', 409, conflicts);
+          registerCryptoMedia(site, input);
+          return {
+            report: {
+              ...plan,
+              imported,
+              compatibility,
+              conflicts,
+              historyCount,
+              completedAt: now(),
+              sourceUnchanged: true,
+            },
+            result: {
+              ...plan,
+              imported: imported.length,
+              compatibility: compatibility.length,
+              historyCount,
+              conflicts,
+            },
+          };
+        },
+        'imports/migration-report.json',
+      );
     } finally {
       site.close();
     }

@@ -20,6 +20,12 @@ a.weava-link-button:hover, .prose a.weava-link-button:hover, .newsletter .nl-pro
 .weava-details { margin-block: 1.5em; border-block: 1px solid #e4e4e4; padding: 1em 0; }
 .weava-details > summary { cursor: pointer; font-weight: 600; }
 .weava-details[open] > summary { margin-bottom: 1em; }
+figure:has(> .weava-video-source, > .weava-player) { margin-inline: 0; }
+:is(iframe, button).weava-player { display: block; margin-inline: auto; width: 100%; height: auto; aspect-ratio: 16 / 9; min-height: 200px; border: 0; border-radius: 6px; }
+:is(iframe, button).weava-player.is-vertical { max-width: min(100%, 380px, 42dvh); aspect-ratio: 9 / 16; }
+button.weava-player { background: #191919; color: #fff; font: 16px/1.5 system-ui, sans-serif; cursor: pointer; }
+iframe.weava-player[data-provider="x"] { max-width: min(100%, 550px); height: 580px; aspect-ratio: auto; }
+a.weava-video-source { display: block; width: fit-content; margin: 6px 0 0 auto; font: 13px/1.6 system-ui, sans-serif; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .footnote-ref { font-size: .75em; vertical-align: super; line-height: 0; }
 .footnotes { font-size: .88em; margin-block: 1.5em; }
 .footnotes li { margin-block: .6em; }

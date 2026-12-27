@@ -6,7 +6,9 @@ The direct dependency inventory is documented in docs/dependencies.json and pnpm
 The license text was obtained from the SPDX license-list-data project:
 https://github.com/spdx/license-list-data/blob/main/text/AGPL-3.0-only.txt
 
-Site content, third-party media, private configuration, and migrated archives are not part of this source distribution.
+This distribution excludes site owners’ content, uploads, private configuration and migrated archives.
+It includes eight default cover photographs obtained via Lorem Picsum and sixteen derived thumbnails.
+The source manifest at apps/web/public/default-covers/sources.json lists the photographers, original Unsplash pages, download links and thumbnail paths. It records the Unsplash License (https://unsplash.com/license) for these images.
 
 The analytics world map is derived from Natural Earth's public-domain 110m country boundaries:
 https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_admin_0_countries.geojson

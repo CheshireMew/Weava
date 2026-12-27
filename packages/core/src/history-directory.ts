@@ -5,7 +5,7 @@ import type {Site} from './site.ts';
 import {jsonLines} from './file-io.ts';
 
 /** A rebuildable summary index: browsing never verifies or materializes the archive payload. */
-export function historyDirectory(site:Site,id:string,folder:string,hash:string,options:{page?:number;pageSize?:number}) {
+export function historyDirectory(site:Pick<Site, 'root'>,id:string,folder:string,hash:string,options:{page?:number;pageSize?:number}) {
   const cache=join(site.root,'cache');mkdirSync(cache,{recursive:true});
   const db=new Database(join(cache,'history-directory.sqlite'));
   try {

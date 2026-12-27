@@ -12,6 +12,7 @@ export function PublicationDialog({ model, error, onPublished }: {
   const { publication, setPublication, busy } = model;
   if (!publication) return null;
   const otherChanges = [
+    publication.typesChanged && ('内容类型' + (publication.affectedTypes?.length ? '（'+publication.affectedTypes.join('、')+'）' : '')),
     publication.settingsChanged && '网站设置',
     publication.layoutsChanged && '页面模板与共享区域',
     publication.routesChanged && '网址别名',

@@ -8,7 +8,6 @@ import { drafts } from './draft-repository.ts';
 import { useEditSessions, useManagedRecord } from './EditSessions.tsx';
 import { saveLocalDraft } from './local-drafts.ts';
 import type { EditSession } from './edit-session.ts';
-import { hasDraftContent } from './entry-draft-content.ts';
 import { useEntryDrafts } from './useEntryDrafts.ts';
 import { useEntryConflict } from './useEntryConflict.ts';
 import { useAutosave } from './useAutosave.ts';
@@ -49,7 +48,6 @@ export function useEntryEditor({
   const managed = useManagedRecord<Revision<Entry>>(
     null,
     async (snapshot) => {
-      if (!hasDraftContent(snapshot)) return snapshot;
       if (paused.current) {
         await showConflict(snapshot);
         throw new Error('请先处理保存冲突。');
@@ -73,7 +71,6 @@ export function useEntryEditor({
     {
       recovery: false,
       preserve: async (row) => {
-        if (!hasDraftContent(row)) return;
         saveLocalDraft(row, localStorage, Date.now(), drafts().sessionId);
         await drafts().save(row);
       },
@@ -90,14 +87,17 @@ export function useEntryEditor({
   useScheduleUpdates(schedules.data ?? [], schedules.refresh, setError);
   useEffect(() => { if (schedules.error) setError(schedules.error); }, [schedules.error]);
   const persist = useCallback(async () => {
-    await editors.prepare();
-    return session.save();
+    for (;;) {
+      await editors.prepare();
+      const row = await session.save();
+      await editors.prepare();
+      if (!session.pending) return row;
+    }
   }, [editors, session]);
   reference.current = session;
   const autoSave = useAutosave(session, {
     delay: 1200,
     paused: conflictPaused,
-    ready: hasDraftContent,
     save: persist,
   });
   const setRecord = session.change;

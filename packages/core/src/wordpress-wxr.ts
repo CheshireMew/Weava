@@ -2,7 +2,7 @@ import { WeavaError } from '@weava/contracts';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkWxrComments, writeWxrComments } from './wordpress-wxr-comments.ts';
-import { importSite } from './exchange.ts';
+import { importSite, type MediaImportSite } from './exchange.ts';
 import type { Site } from './site.ts';
 import { EntryWorkspace } from './staged-entries.ts';
 import { prepareWxrAttachments } from './wordpress-wxr-assets.ts';
@@ -12,11 +12,11 @@ import { wxrDigest, type WxrInput } from './wordpress-wxr-xml.ts';
 import { queueMediaOptimization } from './media-optimization.ts';
 export type { WxrOptions } from './wordpress-wxr-options.ts';
 export type { WxrInput } from './wordpress-wxr-xml.ts';
-const revision = (site: Site) =>
+const revision = (site: Pick<Site, 'store'>) =>
   (site.store.raw.prepare('SELECT COALESCE(MAX(revision),0) n FROM revisions').get() as any)
     .n as number;
 export function convertWordPressWxr(
-  site: Site,
+  site: Pick<Site, 'settings' | 'store' | 'terms'>,
   xml: WxrInput,
   options: WxrOptions = {},
   mediaMap: Record<string, string> = {},
@@ -45,7 +45,7 @@ export function convertWordPressWxr(
   );
 }
 export async function importWordPressWxr(
-  site: Site,
+  site: MediaImportSite,
   xml: WxrInput,
   options: WxrOptions = {},
   progress: (message: string) => void = () => {},
@@ -59,7 +59,7 @@ export async function importWordPressWxr(
   }
 }
 async function importWxr(
-  site: Site,
+  site: MediaImportSite,
   xml: WxrInput,
   options: WxrOptions,
   progress: (message: string) => void,
@@ -147,6 +147,6 @@ async function importWxr(
 }
 
 export interface PreparedWxr { workspace: EntryWorkspace; parsed: ParsedWxr; converted?: ReturnType<typeof convertWordPressWxr>; preview?: ReturnType<typeof importSite> }
-export function importPreparedWordPress(site: Site, xml: WxrInput, options: WxrOptions, progress: (message: string) => void, prepared: PreparedWxr, committed?:(result:any)=>void) {
+export function importPreparedWordPress(site: MediaImportSite, xml: WxrInput, options: WxrOptions, progress: (message: string) => void, prepared: PreparedWxr, committed?:(result:any)=>void) {
   return importWxr(site, xml, options, progress, prepared.workspace, prepared, committed);
 }

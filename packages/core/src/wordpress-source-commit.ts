@@ -1,30 +1,25 @@
 import { existsSync, readFileSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { WeavaError } from '@weava/contracts';
+import { publishImport, type PublicationSite } from './publication.ts';
+import { checkImportedRecords, type MigrationReader } from './migration-target.ts';
 import type { Site } from './site.ts';
 import { digest, now } from '../../runtime-common/src/identity.ts';
 import { atomicJson } from '../../runtime-common/src/files.ts';
 import { uploadMedia } from './media-files.ts';
 import type { WordPressImportPlan } from './wordpress-source-plan.ts';
 
-export function checkWordPressTargets(site: Site, plan: WordPressImportPlan) {
+export function checkWordPressTargets(get: MigrationReader, plan: WordPressImportPlan) {
   const { entries } = plan;
   const desired = entries.map((entry) => ({ entry, hash: digest(entry) }));
-  const conflicts: any[] = [];
-  for (const { entry } of desired) {
-    const existing = site.store.get('entry', entry.id),
-      marker = site.store.get('import', entry.id);
-    if (existing && existing.revision !== marker?.value.targetRevision)
-      conflicts.push({ id: entry.id, reason: '目标内容已被编辑' });
-  }
-  const settingsMark = site.store.get('import', 'wordpress:settings');
-  if (settingsMark && site.settings().revision !== settingsMark.value.targetRevision)
-    conflicts.push({ id: 'settings', reason: '目标设置已被编辑' });
-  if (conflicts.length) throw new WeavaError('目标存在修改，未覆盖内容。', 409, conflicts);
+  const settingsMark = checkImportedRecords(
+    get,
+    entries.map((entry) => entry.id),
+    'wordpress:settings',
+  );
   return { desired, settingsMark };
 }
 
-export async function stageWordPressAssets(site: Site, plan: WordPressImportPlan) {
+export async function stageWordPressAssets(site: Pick<Site, 'media' | 'root' | 'settings'>, plan: WordPressImportPlan) {
   const { media, source, target } = plan;
   const files = [...media.values()];
   let cursor = 0;
@@ -54,17 +49,23 @@ export async function stageWordPressAssets(site: Site, plan: WordPressImportPlan
 
 /** All content, settings, aliases and the visible release still commit together. */
 export function commitWordPressImport(
-  site: Site,
+  site: PublicationSite & Pick<Site, 'saveType' | 'saveEntry' | 'saveSettings'>,
   plan: WordPressImportPlan,
-  targets: ReturnType<typeof checkWordPressTargets>,
   archive: string,
 ) {
-  const { settings, redirects, summary, target } = plan,
-    { desired, settingsMark } = targets;
+  const { settings, redirects, summary, target, entries } = plan;
+  const ids: string[] = [],
+    withdrawIds: string[] = [];
   let changed = false,
     routesChanged = false;
   site.store.raw
     .transaction(() => {
+      const { desired, settingsMark } = checkWordPressTargets(
+        (scope, id) => site.store.get(scope, id),
+        plan,
+      );
+      const updateSettings = settingsMark?.value.hash !== digest(settings);
+      const previous = site.release();
       if (!site.store.get('type', 'post'))
         site.saveType(
           {
@@ -81,6 +82,8 @@ export function commitWordPressImport(
         if (marker?.value.hash === hash) continue;
         const existing = site.store.get('entry', entry.id);
         const saved = site.saveEntry(entry, existing?.revision ?? null);
+        if (entry.status === 'published') ids.push(entry.id);
+        else if (previous?.entries.some((row) => row.id === entry.id)) withdrawIds.push(entry.id);
         site.store.put(
           'import',
           entry.id,
@@ -89,7 +92,7 @@ export function commitWordPressImport(
         );
         changed = true;
       }
-      if (settingsMark?.value.hash !== digest(settings)) {
+      if (updateSettings) {
         const saved = site.saveSettings(settings, site.settings().revision);
         site.store.put(
           'import',
@@ -108,8 +111,14 @@ export function commitWordPressImport(
         if (digest(site.release()?.redirects?.[from] ?? null) !== digest(value))
           routesChanged = true;
       }
-      if (changed || !site.release()) site.publish({ label: '从 WordPress 迁移' });
-      else if (routesChanged) site.publish({ scope: 'routes', label: '发布 WordPress 旧网址' });
+      if (changed || routesChanged || !previous)
+        publishImport(site, {
+          ids,
+          withdrawIds,
+          settings: updateSettings,
+          routes: [...redirects.keys()],
+          label: '从 WordPress 迁移',
+        });
     })
     .immediate();
   const report = {
@@ -117,7 +126,7 @@ export function commitWordPressImport(
     completedAt: now(),
     changed: changed || routesChanged,
     releaseId: site.release()?.id,
-    entries: desired.map(({ entry }) => ({
+    entries: entries.map((entry) => ({
       id: entry.id,
       path: entry.path,
       visibility: entry.visibility,

@@ -1,7 +1,7 @@
 export type QueryDomain='content'|'content-count'|'settings'|'models'|'terms'|'layouts'|'media'|'publication'|'operations'|'account'|'analytics'|'extensions'|'comments';
-const jobSubmissions=new Set(['publish','withdraw','entries/delete','plans','plans/run','schedules','media','media/optimize','media/crop','media/variant','backup','verify','import','import/source','import/wxr','maintenance/archive','maintenance/restore','maintenance/scan','seo/audit','export/markdown','import/markdown/preview','import/markdown','analytics/archive','analytics/archive/restore']);
+import { submitsTask } from '@weava/contracts/task-paths';
 /** A queued job changes the task list; its authored domains change only on completion. */
-export const submissionDomains=(path:string,body?:any):QueryDomain[]=>(path.split('?')[0]==='schedule'||jobSubmissions.has(path.split('?')[0]))?['operations']:mutationDomains(path,body);
+export const submissionDomains=(path:string,body?:any):QueryDomain[]=>submitsTask(path)?['operations']:mutationDomains(path,body);
 function domains(path:string):QueryDomain[]{
   const [route,query='']=path.split('?');
   if(route==='state')return ['settings','models','terms','layouts','extensions','content-count',...(['appearance','comments'].includes(new URLSearchParams(query).get('panel')??'')?['publication' as const]:[]),...(new URLSearchParams(query).get('panel')==='operations'||new URLSearchParams(query).has('entryId')?['operations' as const]:[])];

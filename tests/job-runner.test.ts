@@ -3,10 +3,41 @@ import { join, resolve } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import {spawn} from 'node:child_process';
 import {entrySchema} from '@weava/contracts';
+import { nextQueuedJob } from '../packages/core/src/job-queue.ts';
 import { JobRunner, Site, readJsonBody, Analytics } from '@weava/core';
 import {createAdminDispatcher} from '../apps/web/src/api/dispatch.ts';
 import {executeContentMutation} from '../packages/core/src/content-mutations.ts';
+async function lastLog(site:Site,id:string){
+ const {readJobLog}=await import('@weava/core');
+ const {text}=await readJobLog(join(site.root,'logs',id+'.log'));
+ const lines=text.trim().split('\n').filter(line=>line.includes('"jobId":"'+id+'"'));
+ expect(lines).toHaveLength(1);
+ return JSON.parse(lines[0]);
+}
 const base=(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests')+'/job-runner-'+Date.now();
+it('reports failed publication warmup for the affected release only',async()=>{
+  const site=new Site(join(base,'publication-warning')),runner=new JobRunner(site,{framework:resolve('.')});
+  const warning=vi.spyOn((runner as any).publication,'run').mockRejectedValue(new Error('unavailable renderer'));
+  try{
+    await expect(runner.warmPublication()).rejects.toThrow('unavailable renderer');
+    expect(runner.publicationWarning).toContain('unavailable renderer');
+    site.publish();
+    expect(runner.publicationWarning).toBeUndefined();
+  }finally{warning.mockRestore();await runner.stop();site.close();}
+});
+it('rejects busy telemetry writes in a separate worker and keeps serving after the lock is released',async()=>{
+  const site=new Site(join(base,'fast-telemetry')),stats=new Analytics(site.root);
+  const runner=new JobRunner(site,{framework:resolve('.'),source:true});
+  const record=()=>runner.query('analytics-missing',{args:['/missing/','','Mozilla/5.0','test']});
+  try{
+    await record();
+    stats.raw.exec('BEGIN IMMEDIATE');
+    try{await expect(record()).rejects.toMatchObject({status:503});}
+    finally{stats.raw.exec('ROLLBACK');}
+    await record();
+    expect(stats.raw.prepare('SELECT sum(count) FROM missing_requests').pluck().get()).toBe(2);
+  }finally{await runner.stop();stats.close();site.close();}
+});
 it('keeps media state in sync when a queued optimization is cancelled or its executor fails', async () => {
   const site=new Site(join(base,'media-lifecycle')),runner=new JobRunner(site,{framework:resolve('.'),source:true});
   site.store.put('media','image',{name:'Image',url:'/media/image.png',bytes:1,createdAt:new Date().toISOString(),optimization:{status:'pending'}},null);
@@ -14,12 +45,33 @@ it('keeps media state in sync when a queued optimization is cancelled or its exe
   try {
     const cancelled=runner.enqueue('media-optimize',{id:'image'});
     expect(runner.cancel(cancelled.id).status).toBe('cancelled');
+    expect(await lastLog(site,cancelled.id)).toMatchObject({jobId:cancelled.id,status:'cancelled'});
     expect(site.media.get('image')!.value.optimization).toMatchObject({status:'failed',error:expect.stringContaining('取消')});
     const failed=runner.enqueue('media-optimize',{id:'image'});
     runner.pause(false);runner.pump();
     await expect(runner.wait(failed.id,2000)).rejects.toThrow('optimization process stopped');
     expect(site.media.get('image')!.value.optimization).toEqual({status:'failed',error:'optimization process stopped'});
   } finally {await runner.stop();run.mockRestore();site.close();}
+});
+it('updates the heartbeat only for running jobs outside business transactions', () => {
+  const site = new Site(join(base, 'heartbeat'));
+  try {
+    const { id } = site.createJob('publish', {});
+    const beat = () => site.job(id).heartbeatAt;
+    site.jobStore.heartbeat(id, 1);
+    expect(beat()).toBeUndefined();
+    site.updateJob(id, { status: 'running' });
+    site.jobStore.heartbeat(id, 2);
+    expect(beat()).toBe(2);
+    site.store.raw.transaction(() => site.jobStore.heartbeat(id, 3))();
+    expect(beat()).toBe(2);
+    site.updateJob(id, { status: 'complete' });
+    const terminal = site.job(id);
+    site.jobStore.heartbeat(id, 4);
+    expect(site.job(id)).toEqual(terminal);
+  } finally {
+    site.close();
+  }
 });
 it('runs backups exclusively and tolerates a backup write reservation during its heartbeat',async()=>{
   const site=new Site(join(base,'backup-reservation')),locker=new Site(site.root),runner=new JobRunner(site,{framework:resolve('.'),source:true});
@@ -116,6 +168,7 @@ it.each(['cancel','timeout'] as const)('stops a blocked rendering process on %s 
     expect(site.store.state('entered-render')).toBe('1');expect(site.job(job.id).heartbeatAt).toBeGreaterThan(0);
     if(action==='cancel')runner.cancel(job.id);
     await expect(runner.wait(job.id,12000)).rejects.toThrow(action==='cancel'?/取消/:/期限/);
+    expect(await lastLog(site,job.id)).toMatchObject({jobId:job.id,status:site.job(job.id).status});
     expect(site.job(job.id).status).toBe(action==='cancel'?'cancelled':'failed');expect(site.release()).toBeNull();
     expect(site.activeJobs()).toEqual([]);
   }finally{runner.stop();site.close();}
@@ -177,6 +230,27 @@ it('ARC-17 caps noisy worker output and keeps task results readable',async()=>{
   try{
     const job=runner.enqueue('noisy',{});await expect(runner.wait(job.id,10000)).rejects.toThrow('意外退出');
     const {readJobLog}=await import('@weava/core');const log=await readJobLog(join(site.root,'logs',job.id+'.log'),0);
+    expect(await lastLog(site,job.id)).toMatchObject({jobId:job.id,status:'failed'});
     expect(log.total).toBeLessThan(1600);expect(log.text).toContain('日志已达到上限');expect(site.job(job.id).status).toBe('failed');
   }finally{runner.stop();site.close();}
+});
+
+it('lets active work finish before a waiting backup, including when later priority work floods the queue', async()=>{
+  const site=new Site(join(base,'backup-barrier')),runner=new JobRunner(site,{framework:resolve('.'),source:true,maxQueued:160});
+  try {
+    const claim=()=>site.jobStore.claimNext((queued,running)=>nextQueuedJob(queued,running,2),10000);
+    const current=runner.enqueue('publish',{});
+    expect(claim()?.id).toBe(current.id);
+    const backup=runner.enqueue('backup',{});
+    const later=runner.enqueue('media-optimize',{id:'one'});
+    expect.soft(claim()).toBeNull();
+    for(let n=0;n<130;n++)runner.enqueue('schedule-create',{id:'future-'+n});
+    expect.soft(claim()).toBeNull();
+    site.updateJob(current.id,{status:'complete'});
+    expect(claim()?.id).toBe(backup.id);
+    expect(claim()).toBeNull();
+    site.updateJob(backup.id,{status:'complete'});
+    expect(claim()?.operation).toBe('schedule-create');
+    expect(site.job(later.id).status).toBe('queued');
+  } finally { await runner.stop();site.close(); }
 });

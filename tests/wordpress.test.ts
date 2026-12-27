@@ -2,6 +2,7 @@ import { it, expect } from 'vitest';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
+import { entrySchema } from '@weava/contracts';
 import { Site, digest, Analytics } from '@weava/core';
 import { migrateWordPress, migrateWordPressViews } from '../packages/core/src/migrate-wordpress.ts';
 
@@ -71,10 +72,34 @@ it('imports WordPress Markdown, paths, covers and privacy without duplicating or
   expect(analytics.report(new URLSearchParams()).views).toBe(0);
   expect(analytics.lifetime().lifetimeViews).toBe(123);
   analytics.close();
-  const editedSite = new Site(target);
+const editedSite = new Site(target);
+  const testEntry=entrySchema.parse({id:'local',kind:'page',title:'公开内容',path:'/local/'});
   expect(editedSite.release()!.id).toBe(repairedReleaseId);
-  editedSite.saveEntry({ ...first.value,title:'站主修改' },first.revision);
+  const local=editedSite.saveEntry(testEntry,null);
+  editedSite.publish({ids:[local.id]});
+  editedSite.saveEntry({...local.value,title:'尚未确认的修改'},local.revision);
+  editedSite.store.put('redirect','/not-ready/',{target:'/local/'},null);
   editedSite.close();
+  json('articles.json',[article('1','publish'),{...article('2','private'),title:'新私密内容'}]);
+  await migrateWordPress(source,target);
+  const after=new Site(target);
+  expect(after.release()?.entries.find(e=>e.id==='local')?.title).toBe('公开内容');
+  expect(after.release()?.redirects?.['/not-ready/']).toBeUndefined();
+  expect(after.store.get('entry','wordpress:2')?.value.title).toBe('新私密内容');
+  after.saveEntry({ ...first.value,title:'站主修改' },first.revision);
+  after.close();
+  await expect(migrateWordPress(source,target,true)).rejects.toThrow(/目标存在修改/);
   await expect(migrateWordPress(source,target)).rejects.toThrow(/目标存在修改/);
+  const deletedTarget=join(base,'deleted');
+  await migrateWordPress(source,deletedTarget);
+  const deleted=new Site(deletedTarget),item=deleted.store.get('entry','wordpress:1')!;
+  deleted.withdraw(item.id,item.revision);
+  const unpublished=deleted.store.get('entry',item.id)!;
+  deleted.entryStore.moveToTrash(item.id,unpublished.value,unpublished.revision,new Date().toISOString());
+  deleted.close();
+  for(const title of ['原文章 1','来源也有修改']){
+    json('articles.json',[{...article('1','publish'),title},article('2','private')]);
+    for(const dry of [true,false])await expect(migrateWordPress(source,deletedTarget,dry)).rejects.toMatchObject({status:409,details:expect.arrayContaining([expect.objectContaining({reason:'目标内容已被删除'})])});
+  }
   expect(readFileSync(join(source,'articles/1.md'),'utf8')).toBe(body);
 });

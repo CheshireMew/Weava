@@ -18,7 +18,7 @@ function advertisementSource(slot: Advertisement) {
     + (url ? `<a href="${escape(url)}" target="_blank" rel="sponsored noopener noreferrer" style="display:block;color:inherit;text-decoration:none">${body}</a>` : body) + '</div>';
 }
 
-function AdvertisementEditor({ id, label, slot, onChange }: { id: AdvertisementPosition; label: string; slot: Advertisement; onChange: (value: Advertisement) => void }) {
+function AdvertisementEditor({ id, label, slot, onChange, mediaEnabled }: { mediaEnabled:boolean; id: AdvertisementPosition; label: string; slot: Advertisement; onChange: (value: Advertisement) => void }) {
   const selectors = useSelectors();
   const [code, setCode] = useState(false);
   const [expanded,setExpanded]=useState(slot.enabled);
@@ -47,14 +47,14 @@ function AdvertisementEditor({ id, label, slot, onChange }: { id: AdvertisementP
           <label>标题<input value={content.title} onChange={event => editContent({ title: event.target.value })} /></label>
           <label>文字<textarea rows={3} value={content.text} onChange={event => editContent({ text: event.target.value })} /></label>
           <label>链接<input type="url" value={content.url} onChange={event => editContent({ url: event.target.value })} /></label>
-          <div className="site-logo">{content.image && <img src={content.image} alt={content.title} />}<button type="button" onClick={async () => { const media = await selectors.media('image'); if (media) editContent({ image: media.url }); }}>选择广告图片</button>{content.image && <button type="button" onClick={() => editContent({ image: '' })}>移除图片</button>}</div>
+          <div className="site-logo">{content.image && <img src={content.image} alt={content.title} />}{mediaEnabled && <button type="button" onClick={async () => { const media = await selectors.media('image'); if (media) editContent({ image: media.url }); }}>选择广告图片</button>}{content.image && <button type="button" onClick={() => editContent({ image: '' })}>移除图片</button>}</div>
         </>}
       </>}
     </div>
   </section>;
 }
 
-export function AdvertisementSettings({ value, onChange }: { value: Advertisements | undefined; onChange: (value: Advertisements) => void }) {
+export function AdvertisementSettings({ value, onChange, mediaEnabled=true }: { mediaEnabled?:boolean; value: Advertisements | undefined; onChange: (value: Advertisements) => void }) {
   const current = useRef(value);
   current.current = value;
   const change = (id: AdvertisementPosition, slot: Advertisement) => {
@@ -63,6 +63,6 @@ export function AdvertisementSettings({ value, onChange }: { value: Advertisemen
     onChange(next);
   };
   return <section className="form-card advertisement-settings"><h2>广告</h2><div className="advertisement-editors">
-    {advertisementSlots.map(({ id, label }) => <AdvertisementEditor key={id} id={id} label={label} slot={value?.[id] ?? { enabled: false, html: '' }} onChange={slot => change(id, slot)} />)}
+    {advertisementSlots.map(({ id, label }) => <AdvertisementEditor mediaEnabled={mediaEnabled} key={id} id={id} label={label} slot={value?.[id] ?? { enabled: false, html: '' }} onChange={slot => change(id, slot)} />)}
   </div></section>;
 }

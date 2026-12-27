@@ -21,11 +21,11 @@ export async function enterUpgradeMaintenance(attempt: UpgradeAttempt, preparati
   atomic(preparationFile, {
     version: 1,
     operation,
-    status: 'maintenance',
+    id, status: 'maintenance',
     work,
     stamp: originalStamp,
     prior,
-    wasRunning,
+    wasRunning, launch: attempt.context.launch,
     report: reportFile,
   });
   attempt.phase = 'maintenance';
@@ -39,11 +39,11 @@ export async function enterUpgradeMaintenance(attempt: UpgradeAttempt, preparati
   atomic(preparationFile, {
     version: 1,
     operation,
-    status: 'stopped',
+    id, status: 'stopped',
     work,
     stamp: originalStamp,
     prior,
-    wasRunning,
+    wasRunning, launch: attempt.context.launch,
   });
   return proxyProbe;
 }
@@ -65,7 +65,7 @@ export async function validateUpgrade(attempt: UpgradeAttempt, preparation: Upgr
   const { operation } = attempt;
   const { work, inventory, origin, criticalPaths, after } = preparation;
   const token = randomBytes(32).toString('hex');
-  await requestHost(home, 'start', { id, validation: true, probeToken: token });
+  await requestHost(home, 'start', { id, ...attempt.context.launch, validation: true, probeToken: token });
   await requestHost(home, 'initialize', { id });
   const expected = activationSnapshot(after, criticalPaths, routes.map(route => route.prefix));
   const actualStamp = siteStamp(root),
@@ -100,11 +100,12 @@ export async function activateUpgrade(attempt: UpgradeAttempt, preparation: Upgr
   const { operation } = attempt;
   const { work, inventory, origin, baseline, after, report, approval, reportFile, cached, unchangedRendering } = preparation;
   const { final, actual } = validation;
+  attempt.context.assertRouting();
   // Persist the irreversible boundary before sending an activation whose reply may be lost.
   atomic(journalFile, {
     ...json<any>(journalFile),
     status: 'activating',
-    writesEnabled: true,
+    writesEnabled: true, launch: attempt.context.launch,
     activationProbe: { origin, domain: inventory.domain, status: baseline.pages['/']?.status },
   });
   attempt.phase = 'activating';
@@ -126,7 +127,7 @@ export async function activateUpgrade(attempt: UpgradeAttempt, preparation: Upgr
     preparationMs: attempt.maintenanceStarted - attempt.started,
     maintenanceMs: Date.now() - attempt.maintenanceStarted,
   };
-  atomic(preparationFile, { version: 1, operation, status: 'complete', work, timings });
+  atomic(preparationFile, { version: 1, operation, status: 'complete', work, timings, launch: attempt.context.launch });
   attempt.phase = 'complete';
   return {
     ...attempt.result!,

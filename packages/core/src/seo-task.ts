@@ -1,5 +1,6 @@
+import {directWrite,type CommitWrite} from './job-receipts.ts';
 import { WeavaError, type PublishOptions } from '@weava/contracts';
-import type { Site } from './site.ts';
+import type { PublicationSite } from './publication-context.ts';
 import type { ExtensionManager } from './extension-manager.ts';
 import { preparePublication } from './publication.ts';
 import { auditBasis, auditRelease, auditStatus, storeAudit, type SeoAudit } from './seo-audit.ts';
@@ -7,9 +8,9 @@ import { fetchAuditBatch } from './seo-crawl.ts';
 import { siteRoutes } from './site-routes.ts';
 
 /** Shared by reusable task services and standalone workers. */
-export async function executeSeoAudit(site: Site, manager: ExtensionManager, payload: {
+export async function executeSeoAudit(site: PublicationSite, manager: Pick<ExtensionManager, 'blocks' | 'render' | 'metadata'>, payload: {
   target?: string; http?: boolean; origin?: string; maxPages?: number; resume?: string; options?: PublishOptions;
-}, progress: (message: string) => void = () => {}) {
+}, progress: (message: string) => void = () => {},commit:CommitWrite=directWrite) {
   const target = payload.target === 'draft' ? 'draft' : 'published';
   if (payload.http && target !== 'published') throw new WeavaError('HTTP 检查只能读取已发布页面。');
   progress('正在准备检查内容…');
@@ -25,6 +26,5 @@ export async function executeSeoAudit(site: Site, manager: ExtensionManager, pay
   const report = await auditRelease(release, { target, basis, responses: batch?.responses, previous, crawl: batch?.state, customPaths, blocks: manager.blocks,
     render: (entry, release) => manager.render(entry, release), metadata: (entry, release, url, options) => manager.metadata(entry, release, url, options),
     progress: (checked, total) => progress(`正在检查页面：${checked} / ${total}`) });
-  storeAudit(site, report);
-  return auditStatus(site, report);
+  return commit(()=>{storeAudit(site,report);return auditStatus(site,report);});
 }

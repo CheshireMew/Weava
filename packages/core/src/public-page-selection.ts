@@ -1,3 +1,4 @@
+import type { PublicationSite } from './publication-context.ts';
 import {
   entrySchema,
   systemRoutes,
@@ -14,7 +15,7 @@ import { wordpressArchiveEntry } from './wordpress-archives.ts';
 import { collectionArchiveEntry } from './collections.ts';
 import { readPublicationPreview } from './publication.ts';
 import { validatePagePagination } from './public-pagination.ts';
-export function selectPublicPage(site: Site, url: URL, owner: boolean, snapshot?: Release | null) {
+export function selectPublicPage(site: PublicationSite & Pick<Site, 'entryStore' | 'visibleRelease'>, url: URL, owner: boolean, snapshot?: Release | null) {
   const preview = url.pathname.startsWith('/__preview/');
   if (preview && !owner) throw new WeavaError('请先登录后台。', 401);
   const candidateId = preview ? url.searchParams.get('candidate') : null;

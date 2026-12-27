@@ -1,6 +1,9 @@
 import { expect,it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { createBackup, Site } from '@weava/core';
+import {fixtureProgram} from './fixtures/managed-program.ts';
+import { atomic } from '../packages/manager/src/state.ts';
+import { existsSync,renameSync,readdirSync } from 'node:fs';
 import { join,resolve } from 'node:path';
 
 const host=join(process.env.SystemRoot??'C:/Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
@@ -24,3 +27,28 @@ it.skipIf(process.platform!=='win32')('executes the documented CLI and preserves
   const server=powershell(`& ${literal(resolve('scripts/server.ps1'))} -Site unused -BackupRoot unused -PublicOrigin http://example.com/`);
   expect(server.status).not.toBe(0);expect(server.stderr).toContain('PublicOrigin');expect(server.stderr).toContain('HTTPS');
 },30000);
+
+it.skipIf(process.platform!=='win32')('routes offline verify, restore and interrupted recover through the installed command with no target',async()=>{
+ const home=resolve(output,'offline cli '+crypto.randomUUID()), target=join(home,'missing target');
+ const program=fixtureProgram(home,undefined,true);
+ const env={...process.env,WEAVA_NODE:process.execPath,WEAVA_INSTALLATION:home};
+ const install=spawnSync(process.execPath,['--import','tsx','packages/manager/src/index.ts','--installation',home,'install','--program',program.root],{env,windowsHide:true,encoding:'utf8'});
+ expect(install.status,install.stderr).toBe(0);
+ const source=new Site(join(home,'source'));
+ const backup=await createBackup(source,join(home,'safe'));
+ const originalToken=source.cliToken();source.close();
+ const cli=(command:string)=>{
+   const result=powershell(`& ${literal(resolve('scripts/run.ps1'))} --site ${literal(target)} backup ${command};exit $LASTEXITCODE`,env);
+   expect(result.status,result.stderr||result.error?.message).toBe(0);
+   return JSON.parse(result.stdout);
+ };
+ expect(cli('verify --path '+literal(backup.path)).id).toBe(backup.id);
+ expect(existsSync(target)).toBe(false);
+ expect(cli('restore --path '+literal(backup.path)).restored).toBe(true);
+ const staging=target+'.restore-retry';
+ renameSync(target,staging);
+ atomic(target+'.restore.json',{target,staging,hadOriginal:false,backup:target+'.retained-retry',status:'displaced'});
+ expect(cli('recover').recovered).toBe(true);
+ const restored=new Site(target);
+ try{expect(restored.cliToken()).toBe(originalToken);}finally{restored.close();}
+},90000);

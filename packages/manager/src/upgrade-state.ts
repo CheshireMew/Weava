@@ -6,7 +6,7 @@ import { requestHost } from './host.ts';
 import { adoptSite } from './operations.ts';
 import { proxyDirectory } from './proxy.ts';
 import { checkService } from './service-check.ts';
-import { deployment, descriptor, hash, inside, json, loadInstallation, programFor, type Program } from './state.ts';
+import { assertSiteIdentity, deployment, descriptor, hash, inside, json, loadInstallation, programFor, type Program } from './state.ts';
 
 export interface UpgradeOptions {
   check?: boolean;
@@ -40,10 +40,11 @@ export async function prepareUpgradeContext(home: string, root: string, id: stri
     config = descriptor(root),
     candidate = programFor(installation, programId),
     prior = deployment(root);
+  assertSiteIdentity(installation, root, id, true);
   const routing = installation.sites[id], routes = routing?.staticRoutes ?? [];
   if (routes.length && !routing?.proxyOrigin) throw new Error('静态目录映射需要登记实际反向代理入口。');
   const routingHash = hash([routing?.proxyOrigin ?? null, routes]);
-  const assertRouting = () => { const current = loadInstallation(home).sites[id]; if (hash([current?.proxyOrigin ?? null, current?.staticRoutes ?? []]) !== routingHash) throw new Error('部署入口或静态目录映射已变化，请重新预检。'); };
+  const assertRouting = () => { const updated = loadInstallation(home); assertSiteIdentity(updated, root, id, true); assertBuild(); const current = updated.sites[id]; if (hash([current?.proxyOrigin ?? null, current?.staticRoutes ?? []]) !== routingHash) throw new Error('部署入口或静态目录映射已变化，请重新预检。'); };
   if (candidate.manifest.upgradeProtocol !== 2)
     throw new Error('候选程序不支持匿名 SEO 升级检查，请准备包含 upgradeProtocol 2 的新版程序。');
   buildId ??= prior.siteBuildId;
@@ -56,6 +57,13 @@ export async function prepareUpgradeContext(home: string, root: string, id: stri
       throw new Error('请先为目标程序准备配套网站构建。');
     buildHash = hash(readFileSync(file));
   }
+  const sameBuild = prior.siteBuildId === buildId && prior.siteBuildHash === buildHash;
+  if (buildId && prior.siteBuildId === buildId && !sameBuild)
+    throw new Error('已选网站构建清单发生变化，请创建新构建后再升级。');
+  function assertBuild() {
+    if (buildId && hash(readFileSync(inside(join(root,'site-builds'),buildId+'/site-build.json'))) !== buildHash)
+      throw new Error('演练后网站构建发生变化，请重新检查。');
+  }
   const journalFile = join(root, '.weava-update.json'),
     preparationFile = join(root, '.weava-preparation.json');
   if (existsSync(journalFile) && !['complete', 'rolled-back'].includes(json(journalFile).status))
@@ -65,12 +73,15 @@ export async function prepareUpgradeContext(home: string, root: string, id: stri
   const hostStatus = await requestHost(home, 'status');
   if (hostStatus.protocol !== 2)
     throw new Error('请先重启已更新的托管入口，再执行具备 SEO 检查的升级。');
+  const live = hostStatus.sites.find((s:any) => s.id === id && ['running', 'starting'].includes(s.status));
+  if (live?.port) config.port = live.port;
+  const launch = { port: config.port, server: live?.server };
   const wasRunning = hostStatus.sites.some(
     (s: any) => s.id === id && ['running', 'starting'].includes(s.status),
   );
   const extensionIds = [...new Set(options.refreshExtensions ?? [])].sort();
   if (!options.check && !extensionIds.length && wasRunning && prior.programId === candidate.manifest.id &&
-    prior.manifestHash === candidate.manifestHash && prior.siteBuildId === buildId &&
+    prior.manifestHash === candidate.manifestHash && sameBuild &&
     hostStatus.sites.some((s: any) => s.id === id && s.status === 'running' && s.programId === candidate.manifest.id)) {
     await checkService(root, { homepage: true, agent: 'WeavaUpgradeCheck' });
     return {
@@ -79,7 +90,7 @@ export async function prepareUpgradeContext(home: string, root: string, id: stri
     } as const;
   }
 
-  return { home, root, id, options, installation, config, candidate, prior, routing, routes, routingHash, assertRouting, buildId, buildHash, journalFile, preparationFile, wasRunning, extensionIds };
+  return { home, root, id, options, installation, config, candidate, prior, routing, routes, routingHash, assertRouting, buildId, buildHash, journalFile, preparationFile, wasRunning, launch, sameBuild, extensionIds };
 }
 export type UpgradeContext = Extract<Awaited<ReturnType<typeof prepareUpgradeContext>>, { candidate: Program }>;
 export type UpgradePhase = 'preflight' | 'maintenance' | 'stopped' | 'migrated' | 'validating' | 'activating' | 'complete';

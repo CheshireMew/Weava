@@ -1,6 +1,6 @@
 import {entryMediaReferences} from './media-references.ts';
 import {join} from 'node:path';
-import {mkdirSync,readFileSync,openSync,writeSync,closeSync} from 'node:fs';
+import {mkdirSync,openSync,writeSync,closeSync} from 'node:fs';
 import type {Site} from './site.ts';
 import {WeavaError,type Entry} from '@weava/contracts';
 import {digest,now,uuid} from '../../runtime-common/src/identity.ts';
@@ -9,30 +9,48 @@ import {SCHEMA_VERSION} from './schema-version.ts';
 import {atomicJson} from '../../runtime-common/src/files.ts';
 import {loadRelease,restoreReleaseStorage} from './publication-store.ts';
 
+type HistoryStore = Pick<Site, 'store'>;
+type HistorySite = Pick<Site, 'root' | 'store'>;
+
+
 import {digestFile,jsonLines} from './file-io.ts';
 import {indexRevisionMedia} from './media-reference-index.ts';
+import {directWrite,type CommitWrite} from './job-receipts.ts';
+import {historyFiles} from './archive-integrity.ts';
+import {prunePages} from './publication-pages.ts';
 import {historyDirectory} from './history-directory.ts';
 
 export interface HistoryRetention { before: string; keepReleases?: number; keepRevisions?: number }
 interface Plan { options: Required<HistoryRetention>; releaseIds: string[]; revisions: number[]; privateMedia: string[]; protectedReleases: number; protectedRevisions: number; review: string }
-function objectKeys(data: string): string[] {
+function objectKeys(site:HistoryStore, data: string): string[] {
   const manifest = JSON.parse(data);
   if (manifest.storageVersion !== 2) return [];
-  return [...manifest.entryKeys, manifest.catalogKey, manifest.settingsKey, manifest.typesKey, manifest.redirectsKey, manifest.termsKey, manifest.layoutsKey].filter(Boolean);
+  const keys:string[]=manifest.entryKeys;
+  if(!keys.length&&manifest.catalogKey){
+    const get=site.store.raw.prepare('SELECT data FROM publication_objects WHERE key=?');
+    const load=(key:string)=>JSON.parse((get.get(key) as {data:string}).data);
+    const root=load(manifest.catalogKey);
+    for(const page of root.pages??[]){
+      keys.push(page);
+      for(const item of load(page))keys.push(item.key);
+    }
+  }
+  return [...keys, manifest.catalogKey, manifest.settingsKey, manifest.typesKey, manifest.redirectsKey, manifest.termsKey, manifest.layoutsKey].filter(Boolean);
 }
-export function planHistoryArchive(site: Site, input: HistoryRetention): Plan {
+export function planHistoryArchive(site: HistoryStore, input: HistoryRetention): Plan {
   const options = { before: input.before, keepReleases: input.keepReleases ?? 20, keepRevisions: input.keepRevisions ?? 20 };
   if (!Number.isFinite(Date.parse(options.before)) || !Number.isSafeInteger(options.keepReleases) || options.keepReleases < 1 || !Number.isSafeInteger(options.keepRevisions) || options.keepRevisions < 1) throw new WeavaError('归档时间和保留数量无效，至少保留一个版本。');
   options.before = new Date(options.before).toISOString();
   const releases = site.store.raw.prepare('SELECT id,data,created_at FROM releases ORDER BY created_at DESC,rowid DESC').all() as { id: string; data: string; created_at: string }[];
   const protectedReleases = new Set([site.store.state('release'), ...releases.slice(0,options.keepReleases).map((row) => row.id)]);
   const releaseIds = releases.filter((row) => row.created_at < options.before && !protectedReleases.has(row.id)).map((row) => row.id);
+  const removing=new Set(releaseIds);
   const protectedRevisions = new Set((site.store.raw.prepare('SELECT revision FROM records').all() as {revision:number}[]).map((row) => row.revision));
-  for (const row of releases.filter((row) => !releaseIds.includes(row.id))) for (const entry of loadRelease(site.store.raw,row.data).entries) if (entry.revisionId) protectedRevisions.add(entry.revisionId);
+  for (const row of releases.filter((row) => !removing.has(row.id))) for (const entry of loadRelease(site.store.raw,row.data).entries) if (entry.revisionId) protectedRevisions.add(entry.revisionId);
   for (const row of site.store.list('publication-schedule')) if (['scheduled','running','failed'].includes(row.value.status)) protectedRevisions.add(row.value.entryRevision);
   for (const row of site.store.list('publication-plan')) if (['draft','scheduled','failed'].includes(row.value.status)) for (const action of row.value.actions) protectedRevisions.add(action.revision);
   const seen = new Map<string,number>(), revisions: number[] = [], privateMedia = new Set<string>();
-  for(const row of releases.filter((row)=>releaseIds.includes(row.id))){const release=loadRelease(site.store.raw,row.data);for(const entry of release.entries)if(entry.visibility==='private')for(const path of entryMediaReferences(entry,release))privateMedia.add(path);}
+  for(const row of releases.filter((row)=>removing.has(row.id))){const release=loadRelease(site.store.raw,row.data);for(const entry of release.entries)if(entry.visibility==='private')for(const path of entryMediaReferences(entry,release))privateMedia.add(path);}
   for (const row of site.store.raw.prepare('SELECT revision,scope,id,data,created_at FROM revisions ORDER BY revision DESC').iterate() as Iterable<{revision:number;scope:string;id:string;data:string;created_at:string}>) {
     const key = row.scope + ':' + row.id, count = (seen.get(key) ?? 0) + 1; seen.set(key,count);
     if (protectedRevisions.has(row.revision) || count <= options.keepRevisions || row.created_at >= options.before) { protectedRevisions.add(row.revision); continue; }
@@ -48,28 +66,24 @@ function writeRows(path: string, rows: Iterable<unknown>,index?:(row:any,offset:
   try { for (const row of rows) { const bytes=Buffer.from(JSON.stringify(row)+'\n');let written=0;while(written<bytes.length)written+=writeSync(handle,bytes,written,bytes.length-written);index?.(row,offset,bytes.length);offset+=bytes.length;count++; } } finally { closeSync(handle); }
   return { count, hash: digestFile(path) };
 }
-export function historyArchives(site: Site) { return site.store.list('history-archive').map((row) => ({id:row.id,...row.value,revision:row.revision})); }
-function historyManifest(site: Site, id: string) {
-  const row = site.store.get('history-archive',id); if (!row) throw new WeavaError('历史归档不存在。',404);
-  const folder = inside(join(site.root,'archives','history'),id), manifestPath = join(folder,'manifest.json');
-  const bytes = readFileSync(manifestPath);
-  if (digest(bytes) !== row.value.manifestHash) throw new WeavaError('归档清单校验失败。');
-  const manifest = JSON.parse(bytes.toString('utf8'));
-  if (manifest.version !== 1 || manifest.schemaVersion > SCHEMA_VERSION) throw new WeavaError('归档格式与当前程序不兼容。');
-  return {folder,manifest};
+export function historyArchives(site: HistoryStore) { return site.store.list('history-archive').map((row) => ({id:row.id,...row.value,revision:row.revision})); }
+function historyManifest(site: HistorySite, id: string, verify=false) {
+  const row = site.store.get('history-archive',id);
+  if (!row) throw new WeavaError('历史归档不存在。',404);
+  return historyFiles(site.root,id,row.value.manifestHash,undefined,verify);
 }
-export function verifyHistoryArchive(site: Site, id: string) {
-  const result=historyManifest(site,id);
-  for (const file of result.manifest.files) if (digestFile(inside(result.folder,file.name)) !== file.hash) throw new WeavaError('归档校验失败：'+file.name);
-  return result;
+export function verifyHistoryArchive(site: HistorySite, id: string) {
+  return historyManifest(site,id,true);
 }
-export async function archiveHistory(site: Site, options: HistoryRetention, review: string) {
+export async function archiveHistory(site: HistorySite, options: HistoryRetention, review: string,commit:CommitWrite=directWrite):Promise<{archived:boolean;releases:number;revisions:number;id?:string;path?:string}> {
+  const db=site.store.raw;
+  const version=db.pragma('data_version',{simple:true});
   const plan = planHistoryArchive(site,options); if (plan.review !== review) throw new WeavaError('历史或工作稿已经变化，请重新预检归档。',409);
   if (!plan.releaseIds.length && !plan.revisions.length) return { archived:false,releases:0,revisions:0 };
   const id = uuid(), folder = join(site.root,'archives','history',id); mkdirSync(folder,{recursive:true});
   const keys = new Set<string>();
   const getRelease = site.store.raw.prepare('SELECT id,data,created_at FROM releases WHERE id=?'), getRevision = site.store.raw.prepare('SELECT revision,scope,id,data,created_at,label FROM revisions WHERE revision=?');
-  const releases=(function*(){for(const id of plan.releaseIds){const row=getRelease.get(id) as any;objectKeys(row.data).forEach(key=>keys.add(key));yield row;}})();
+  const releases=(function*(){for(const id of plan.releaseIds){const row=getRelease.get(id) as any;objectKeys(site,row.data).forEach(key=>keys.add(key));yield row;}})();
   const revisions=(function*(){for(const revision of plan.revisions)yield getRevision.get(revision);})();
   const getObject = site.store.raw.prepare('SELECT key,kind,data FROM publication_objects WHERE key=?');
   const files = [
@@ -90,29 +104,35 @@ export async function archiveHistory(site: Site, options: HistoryRetention, revi
   const manifest = {version:1,schemaVersion:SCHEMA_VERSION,id,createdAt:now(),options:plan.options,files:manifests,review};
   atomicJson(join(folder,'manifest.json'),manifest);
   for (const file of manifests) if (digestFile(join(folder,file.name)) !== file.hash) throw new WeavaError('归档写入校验失败。');
-  site.store.raw.transaction(() => {
-    if (planHistoryArchive(site,options).review !== review) throw new WeavaError('历史或工作稿已经变化，已准备的归档继续保留，请重新预检。',409);
+  // Trace references outside the writer, then reject any concurrent change.
+  const used=new Set<string>(),removed=new Set(plan.releaseIds);
+  for(const row of db.prepare('SELECT id,data FROM releases').iterate() as Iterable<{id:string;data:string}>)
+    if(!removed.has(row.id))objectKeys(site,row.data).forEach(key=>used.add(key));
+  const unused=(db.prepare('SELECT key FROM publication_objects').all() as {key:string}[]).filter(row=>!used.has(row.key));
+  const manifestHash=digestFile(join(folder,'manifest.json'));
+  return commit(()=>db.transaction(() => {
+    if (db.pragma('data_version',{simple:true}) !== version) throw new WeavaError('历史或工作稿已经变化，已准备的归档继续保留，请重新预检。',409);
     const locate=site.store.raw.prepare('INSERT OR IGNORE INTO archived_publication_objects VALUES(?,?,?,?)');
     for(const location of objectLocations)locate.run(location.key,id,location.offset,location.bytes);
     const removeMember = site.store.raw.prepare('DELETE FROM publication_members WHERE release_id=?'), removeRelease = site.store.raw.prepare('DELETE FROM releases WHERE id=?'), removeRevision = site.store.raw.prepare('DELETE FROM revisions WHERE revision=?');
     for (const id of plan.releaseIds) { removeMember.run(id); removeRelease.run(id); site.store.raw.prepare('DELETE FROM published_entry_revisions WHERE release_id=?').run(id); site.store.raw.prepare('DELETE FROM public_media_paths WHERE release_id=?').run(id); site.store.raw.prepare('DELETE FROM search_documents WHERE release_id=?').run(id); site.store.raw.prepare('DELETE FROM search_fts WHERE release_id=?').run(id); }
     for (const revision of plan.revisions) removeRevision.run(revision);
-    const used = new Set<string>(); for (const row of site.store.raw.prepare('SELECT data FROM releases').iterate() as Iterable<{data:string}>) objectKeys(row.data).forEach((key) => used.add(key));
-    const removeObject = site.store.raw.prepare('DELETE FROM publication_objects WHERE key=?');
-    for (const row of site.store.raw.prepare('SELECT key FROM publication_objects').all() as {key:string}[]) if (!used.has(row.key)) removeObject.run(row.key);
+    prunePages(db);
+    const removeObject = db.prepare('DELETE FROM publication_objects WHERE key=?');
+    for(const row of unused)removeObject.run(row.key);
     site.store.raw.exec('DELETE FROM publication_fts WHERE object_key NOT IN (SELECT object_key FROM publication_members);DELETE FROM publication_search_keys WHERE key NOT IN (SELECT object_key FROM publication_members)');
-    site.store.put('history-archive',id,{createdAt:manifest.createdAt,releases:plan.releaseIds.length,revisions:plan.revisions.length,path:folder,manifestHash:digestFile(join(folder,'manifest.json')),privateMedia:plan.privateMedia},null,'归档历史');
-  }).immediate();
-  return {archived:true,id,path:folder,releases:plan.releaseIds.length,revisions:plan.revisions.length};
+    site.store.put('history-archive',id,{createdAt:manifest.createdAt,releases:plan.releaseIds.length,revisions:plan.revisions.length,path:folder,manifestHash,privateMedia:plan.privateMedia},null,'归档历史');
+    return {archived:true,id,path:folder,releases:plan.releaseIds.length,revisions:plan.revisions.length};
+  }).immediate());
 }
-export function historyArchiveContents(site: Site,id: string, options: {page?:number;pageSize?:number}={}) {
+export function historyArchiveContents(site: HistorySite,id: string, options: {page?:number;pageSize?:number}={}) {
   const {folder,manifest} = historyManifest(site,id);
   return historyDirectory(site,id,folder,digest(manifest),options);
 }
-export function restoreHistoryArchive(site: Site,id: string) {
+export function restoreHistoryArchive(site: HistorySite,id: string,commit:CommitWrite=directWrite) {
   const {folder} = verifyHistoryArchive(site,id), releases = readLines(join(folder,'releases.jsonl')), revisions = readLines(join(folder,'revisions.jsonl')), objects = readLines(join(folder,'objects.jsonl'));
   const db = site.store.raw;
-  return db.transaction(() => {
+  return commit(()=>db.transaction(() => {
     for (const row of objects) { const current = db.prepare('SELECT kind,data FROM publication_objects WHERE key=?').get(row.key) as any; if (current && (current.kind !== row.kind || current.data !== row.data)) throw new WeavaError('归档对象与当前对象冲突。',409); db.prepare('INSERT OR IGNORE INTO publication_objects VALUES(?,?,?)').run(row.key,row.kind,row.data); }
     let restoredRevisions = 0, restoredReleases = 0;
     for (const row of revisions) {
@@ -126,9 +146,9 @@ export function restoreHistoryArchive(site: Site,id: string) {
       restoreReleaseStorage(db,row.data); restoredReleases++;
     }
     return {id,restoredReleases,restoredRevisions,currentReleaseId:site.store.state('release')};
-  }).immediate();
+  }).immediate());
 }
-export async function compactDatabase(site: Site) {
+export async function compactDatabase(site: HistorySite) {
   return site.store.maintain(async () => {
   const folder = join(site.root,'archives','database-maintenance'); mkdirSync(folder,{recursive:true}); const backup = join(folder,'before-compact-'+uuid()+'.sqlite');
   await site.store.raw.backup(backup);

@@ -69,3 +69,15 @@ it('selects comments beside their content and applies moderation only to the cho
  expect(api).toHaveBeenCalledWith('comments/moderate',{items:[{id:'one',expectedStatus:'visible'}],status:'hidden'});
  expect(host.textContent).not.toContain('已选 1 条');expect(select.checked).toBe(false);
 });
+
+it.each(['moved','moderated'])('invalidates a stale batch when a selected comment is %s',async change=>{
+ vi.useFakeTimers();vi.spyOn(document,'visibilityState','get').mockReturnValue('visible');
+ vi.mocked(api).mockResolvedValue({items,total:6,hasMore:true} as any);await mount();
+ await act(async()=>host.querySelector<HTMLInputElement>('[aria-label="全选本页评论"]')!.click());
+ const refreshed=change==='moved'?items.slice(1):items.map(row=>({...row,status:'hidden'}));
+ vi.mocked(api).mockResolvedValue({items:refreshed,total:6,hasMore:true} as any);
+ await act(async()=>vi.advanceTimersByTimeAsync(15000));
+ expect(host.textContent).toContain('请重新选择');
+ expect(host.textContent).not.toContain('隐藏所选评论');
+ expect(vi.mocked(api).mock.calls.some(([path])=>path==='comments/moderate')).toBe(false);
+});

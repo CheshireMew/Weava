@@ -11,6 +11,7 @@ const cli = new Command()
   .version('0.2.0')
   .option('--installation <path>')
   .option('--site <id-or-path>')
+  .option('--url <origin>')
   .option('--human');
 const context = managerContext(cli);
 registerInstallationCommands(context);

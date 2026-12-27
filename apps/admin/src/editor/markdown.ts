@@ -5,6 +5,8 @@ import {$isTableCellNode} from '@lexical/table';
 import type {Document} from '@weava/contracts';
 import {createMarkdownParser, markdownFootnotes} from '../../../../packages/runtime-common/src/markdown.ts';
 import {FootnoteNode, writingDescendants} from './WritingNodes.tsx';
+import {videoLink, webAddress} from '../../../../packages/runtime-common/src/video-links.ts';
+import {insertMarkdownBlock, replaceText, type Selection} from './markdown-text.ts';
 
 const parser = createMarkdownParser();
 let parsed: {source:string;tokens:ReturnType<typeof parser.parse>;env:any}|undefined;
@@ -20,6 +22,66 @@ export const footnoteOrphans = createState('weavaFootnoteOrphans', {parse: (valu
 const inlineHTML = /^(?:<\/?(?:strong|em|s|u|sub|sup|mark|code)>|<mark class="weava-highlight-(?:yellow|green|blue|pink)">|<span class="weava-color-(?:accent|red|blue|green|muted)">|<\/span>|<a(?: class="weava-link-button")? href="[^"]*">|<\/a>|<br\s*\/?>)$/i;
 const blockHTML = /^(?:<details(?: class="weava-details")?>\s*<summary>[^<]*<\/summary>|<\/details>|<div class="weava-align-(?:center|right|justify)">|<\/div>)\s*$/i;
 const mediaHTML = /^(?:<figure><(video|audio) src="[^"]*" controls preload="metadata"><\/\1>(?:<figcaption>[^<]*<\/figcaption>)?<\/figure>|<iframe src="[^"]*" title="[^"]*"(?: width="[^"]*")?(?: height="[^"]*")? allowfullscreen><\/iframe>)\s*$/i;
+
+/** Use the same block boundaries as publication. Never preview a URL inside a code sample. */
+export function markdownVideoAt(source: string, offset: number) {
+  const start = offset ? source.lastIndexOf('\n', offset - 1) + 1 : 0;
+  const next = source.indexOf('\n', offset), end = next < 0 ? source.length : next;
+  const text = source.slice(start, end).trim();
+  if (!text.includes('.') || (!text.startsWith('<') && !text.startsWith('[') && !videoLink(text))) return;
+  const line = source.slice(0, start).split('\n').length - 1;
+  const {tokens} = parse(source);
+  const index = tokens.findIndex(token => token.level === 0 && token.map?.[0] === line && token.map[1] === line + 1);
+  const token = tokens[index], inline = tokens[index + 1];
+  if (!token) return;
+  let address = '', caption = '', linked = false;
+  if (token.type === 'weava_video') address = token.content;
+  else if (token.type === 'html_block' && mediaHTML.test(text)) {
+    const html = new DOMParser().parseFromString(text, 'text/html');
+    address = html.querySelector('video')?.getAttribute('src') ?? '';
+    caption = html.querySelector('figcaption')?.textContent ?? '';
+  } else if (token.type === 'paragraph_open' && inline?.type === 'inline') {
+    const children = inline.children;
+    if (children?.length !== 3 || children[0].type !== 'link_open' || children[1].type !== 'text' || children[2].type !== 'link_close') return;
+    linked = true;
+    address = children[0].attrGet('href') ?? '';
+    if (children[1].content !== address) caption = children[1].content;
+  }
+  const video = videoLink(address);
+  if (video) return {start, end, video, linked, caption};
+}
+
+export function pasteMarkdownAddress(source: string, at: Selection, clipboard: string) {
+  if (at.start !== at.end) return;
+  const url = webAddress(clipboard);
+  if (!url) return;
+  const before = source.slice(at.start ? source.lastIndexOf('\n', at.start - 1) + 1 : 0, at.start);
+  const after = source.slice(at.start).split('\n', 1)[0];
+  const blank = !before.trim() && !after.trim();
+  const video = videoLink(url);
+  if (blank && video) {
+    if (!/^ {0,3}$/.test(before)) return;
+    const from = at.start - before.length, to = at.end + after.length;
+    const block = insertMarkdownBlock(source, {start: from, end: to}, url);
+    if (markdownVideoAt(block.source, block.start)) return {...block, start: block.end, from, to};
+    return;
+  }
+  // Only add Markdown autolink delimiters if they actually become a link.
+  // In a fence, inline code, HTML or an existing destination paste verbatim.
+  if ((!blank && !video) || /(?:\]\([^)]*|<[^>]*)$/.test(before)) return;
+  const text = '<' + url + '>';
+  const result = replaceText(source, at, text, text.length);
+  const line = source.slice(0, at.start).split('\n').length - 1;
+  // A different autolink with the same URL on this line is not evidence
+  // that the insertion point accepts markup. Probe this exact range.
+  let marker = 'weava-paste';
+  while (source.includes(marker) || url.includes(marker)) marker += '-';
+  const probeUrl = url + '#' + marker;
+  const probe = source.slice(0, at.start) + '<' + probeUrl + '>' + source.slice(at.end);
+  const inline = parse(probe).tokens.find(token => token.type === 'inline' && token.map && token.map[0] <= line && token.map[1] > line);
+  if (inline?.children?.some(token => token.type === 'link_open' && token.markup === 'autolink' && token.attrGet('href') === parser.normalizeLink(probeUrl)))
+    return {...result, from: at.start, to: at.end};
+}
 
 export function supportsVisualEditing(document: Document) {
   if (document.format === 'lexical') return true;

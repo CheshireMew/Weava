@@ -1,5 +1,23 @@
 import { expect, it } from 'vitest';
 import { EditSession } from '../apps/admin/src/edit-session.ts';
+it('persists the final undo before a navigation guard can release the editor',async()=>{
+  let done!:()=>void;
+  const barrier=new Promise<void>(resolve=>done=resolve);
+  const writes:string[]=[];
+  const session=new EditSession(row,async snapshot=>{
+    writes.push(snapshot.value.name);
+    await barrier;
+    return {...snapshot,revision:snapshot.revision+1};
+  },()=>{});
+  session.change({...row,value:{name:'Interim'}});
+  const saving=session.save();
+  session.change(row);
+  expect(session.pending).toBe(true);
+  const leaving=session.save();
+  done();await Promise.all([saving,leaving]);
+  expect(writes).toEqual(['Interim','Original']);
+  expect(session.pending).toBe(false);
+});
 const row = {id:'entry',revision:1,value:{name:'Original'}};
 it('rebases continued typing onto a merged save response without losing independent or nested server changes',async()=>{
   const initial={...row,value:{name:'Original',description:'Before',theme:{color:'red',width:600},optional:'remove me'} as any};
@@ -102,4 +120,16 @@ it('ARC-08 discovers a new form and an unselected record after reopening',()=>{
   const unselected=new EditSession(null,async value=>value,()=>{},local,'plans');
   expect(unselected.recovery).not.toBeNull();unselected.discardRecovery();
   expect(new EditSession(null,async value=>value,()=>{},local,'plans').recovery).toBeNull();
+});
+
+it('clears only its own abandoned change when a setting returns to baseline',()=>{
+ const local=storage(),write=async(value:typeof row)=>value;
+ const view=()=>new EditSession(row,write,()=>{},local,'settings');
+ const first=view(),second=view();
+ first.change({...row,value:{name:'sibling'}});
+ second.change({...row,value:{name:'stale'}});
+ second.change(structuredClone(row));
+ expect(second.dirty).toBe(false);
+ expect(local.length).toBe(1);
+ expect(view().recovery?.value.name).toBe('sibling');
 });

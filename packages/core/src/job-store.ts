@@ -1,3 +1,5 @@
+import {committedResult} from './job-receipts.ts';
+import { appendTerminalLog } from './job-logs.ts';
 import { processAlive } from './instance-access.ts';
 
 import { Storage } from './storage.ts';
@@ -12,6 +14,13 @@ export class JobStore {
   }
   get inTransaction() {
     return this.store.raw.inTransaction;
+  }
+  /** A heartbeat never changes the task result or the business transaction. */
+  heartbeat(id: string, time = Date.now()) {
+    if (this.inTransaction) return;
+    this.store.raw.prepare(
+      "UPDATE jobs SET data=json_set(data,'$.heartbeatAt',?) WHERE id=? AND status='running'"
+    ).run(time, id);
   }
   assertTask() {
     this.store.assertTask();
@@ -65,7 +74,14 @@ export class JobStore {
       .transaction(() => {
         const queued = this.store.raw
           .prepare(
-            "SELECT id,operation FROM jobs WHERE status='queued' AND json_extract(data,'$.managed')=1 ORDER BY CASE WHEN operation='media-optimize' THEN 2 WHEN operation IN ('schedule-create','plan-save') THEN 0 ELSE 1 END,rowid LIMIT 128",
+            `WITH pending AS (
+               SELECT rowid AS position,id,operation FROM jobs
+               WHERE status='queued' AND json_extract(data,'$.managed')=1
+             )
+             SELECT id,operation FROM pending
+             WHERE position <= coalesce((SELECT min(position) FROM pending WHERE operation='backup'),9223372036854775807)
+             ORDER BY CASE WHEN operation='backup' THEN 3 WHEN operation='media-optimize' THEN 2
+                           WHEN operation IN ('schedule-create','plan-save') THEN 0 ELSE 1 END,position LIMIT 128`,
           )
           .all() as Pick<Job, 'id' | 'operation'>[];
         const next = select(
@@ -85,9 +101,13 @@ export class JobStore {
       .immediate();
   }
   /** The mutation and durable result share the same database commit. */
-  commitResult(id: string, action: () => unknown) {
+  commitResult<T>(id: string, action: () => T): T {
     return this.store.raw
       .transaction(() => {
+        const current=this.job(id);
+        if(current.status==='complete')return current.result as T;
+        if(!['queued','running'].includes(current.status)||current.cancelRequestedAt)
+          throw new WeavaError('任务已经结束或取消。',409);
         this.store.assertTask();
         const result = action();
         this.updateJob(id, { status: 'complete', message: '已完成。', result });
@@ -107,6 +127,16 @@ export class JobStore {
       )
       .get(id) as { data: string } | undefined;
     return row ? JSON.parse(row.data) : null;
+  }
+  backupJobs(): Job[] {
+    const rows = this.store.raw.prepare(`
+      SELECT data FROM jobs WHERE rowid IN (
+        SELECT rowid FROM jobs WHERE operation IN ('backup','verify') ORDER BY rowid DESC LIMIT 20
+      ) OR rowid = (
+        SELECT rowid FROM jobs WHERE operation='backup' AND json_extract(data,'$.payload.scheduledAt') IS NOT NULL
+        ORDER BY rowid DESC LIMIT 1
+      ) ORDER BY rowid DESC`).all() as {data:string}[];
+    return rows.map(row=>JSON.parse(row.data));
   }
   jobs(summary = false): Job[] {
     return (
@@ -144,21 +174,39 @@ export class JobStore {
       this.store.raw
         .prepare('INSERT INTO jobs VALUES(?,?,?,?,?)')
         .run(job.id, operation, job.status, JSON.stringify(job), key ?? null);
-    } catch {
+    } catch (error:any) {
+      if(error.code!=='SQLITE_CONSTRAINT_UNIQUE')throw error;
       throw new WeavaError('同类任务正在运行，请等待完成。', 409);
     }
     return job;
   }
-  updateJob(id: string, updates: Partial<Job>) {
-    return this.store.raw
+  updateJob(id: string, updates: Partial<Job>, reconcile=true) {
+    const failed=updates.status==='failed'||updates.status==='cancelled';
+    if(failed && reconcile) {
+      const old=this.job(id);
+      if(old.status==='complete')return old;
+      if(old.status==='running'){
+        try{
+          const result=committedResult(this.store,old);
+          if(result!==undefined)updates={status:'complete',result,message:'已核对任务完成记录。',workerPid:undefined};
+        }catch(error:any){
+          if(['SQLITE_BUSY','SQLITE_LOCKED'].includes(error.code))throw error;
+          updates={status:'recovery_required',message:'暂时无法读取任务完成记录，请核对后再执行。',workerPid:undefined};
+        }
+      }
+    }
+    let transitioned = false;
+    const result = this.store.raw
       .transaction(() => {
         const previous = this.job(id),
           job = { ...previous, ...updates, updatedAt: now() };
+        if(previous.status==='complete' && updates.status && updates.status!=='complete')return previous;
         this.store.raw
           .prepare('UPDATE jobs SET status=?,data=? WHERE id=?')
           .run(job.status, JSON.stringify(job), id);
+        transitioned = previous.status !== job.status;
         if (
-          previous.status !== job.status &&
+          transitioned &&
           ['complete', 'failed', 'cancelled', 'recovery_required'].includes(job.status) &&
           ['publish', 'backup'].includes(job.operation)
         ) {
@@ -185,6 +233,8 @@ export class JobStore {
         return job;
       })
       .immediate();
+    if (transitioned && !this.inTransaction && result.status !== 'complete') appendTerminalLog(this.store.root, result);
+    return result;
   }
   recoverJobs(options: { restored?: boolean } = {}) {
     for (const job of this.activeJobs()) {
@@ -216,14 +266,16 @@ export class JobStore {
           message: options.restored
             ? '网站已从备份恢复，原站点任务不会在此副本继续执行；请检查结果后重新发起。'
             : '上次任务中断，当前公开版本保持有效；可重试。',
-        });
+        },!options.restored);
     }
   }
   cancelJob(id: string) {
-    return this.store.raw
+    let cancelled = false;
+    const result = this.store.raw
       .transaction(() => {
         const job = this.job(id);
         if (!['queued', 'running'].includes(job.status)) return job;
+        cancelled = job.status === 'queued';
         return this.updateJob(id, {
           cancelRequestedAt: Date.now(),
           ...(job.status === 'queued'
@@ -232,6 +284,8 @@ export class JobStore {
         });
       })
       .immediate();
+    if (cancelled && !this.inTransaction) appendTerminalLog(this.store.root, result);
+    return result;
   }
   activeJobs(): Job[] {
     return (

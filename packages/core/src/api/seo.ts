@@ -11,3 +11,4 @@ export {
   renderEvidence,
   siteIconHead,
 } from '../seo.ts';
+export { pullSearchData, planSearchData } from '../search-connectors.ts';

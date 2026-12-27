@@ -14,7 +14,7 @@ import { now, uuid } from '../../runtime-common/src/identity.ts';
 import { defaultCoverIds } from '../../runtime-common/src/default-covers.ts';
 import { defaultArticleCover } from './entry-cover.ts';
 
-function currentEntry(site: EntryActionsSite, id: string, revision: number) {
+function currentEntry(site: Pick<EntryActionsSite, 'entryStore'>, id: string, revision: number) {
   const row = site.entryStore.get(id);
   if (!row) throw new WeavaError('内容不存在。', 404);
   if (row.revision !== revision) throw new WeavaError('内容已变化，请刷新列表后重试。', 409);
@@ -52,8 +52,9 @@ export function duplicateContent(site: EntryActionsSite, id: string, revision: n
   });
 }
 
+export type EntryDeletionSite = Pick<EntryActionsSite, 'entryStore' | 'withdraw' | 'activeJobs'>;
 export function deleteContent(
-  site: EntryActionsSite,
+  site: EntryDeletionSite,
   id: string,
   revision: number,
   reviewed?: PublishOptions | null,

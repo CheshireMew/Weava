@@ -8,15 +8,18 @@ import {digest} from '../../runtime-common/src/identity.ts';
 import {inside,pathWithin} from '../../runtime-common/src/paths.ts';
 import {uploadLimits} from './media-upload-policy.ts';
 
+type TemporaryFilesSite = Pick<Site, 'root' | 'store'>;
+
+
 export interface StagedRequest {id:string;path:string;kind:string;bytes:number;expires:number;active_until:number;job_id:string|null}
-export function temporaryPath(site:Site,path:string){
+export function temporaryPath(site:Pick<Site, 'root'>,path:string){
   if(!/^(uploads|imports)\/(?:request-[a-f0-9-]+\.json|[a-f0-9-]+\.bin|[a-f0-9-]+\.legacy)$/.test(path))throw new WeavaError('暂存文件不属于可清理范围。',409);
   const result=inside(site.root,path),folder=join(site.root,path.split('/')[0]);
   for(const target of [site.root,folder,result])if(existsSync(target)&&lstatSync(target).isSymbolicLink())throw new WeavaError('暂存路径包含目录关联，未操作文件。',409);
   if(!pathWithin(site.root,result))throw new WeavaError('暂存文件超出网站目录。',409);
   return result;
 }
-export function registerStagedRequest(site:Site,path:string,kind:string,maximum:number){
+export function registerStagedRequest(site:Pick<Site, 'root' | 'settings' | 'store'>,path:string,kind:string,maximum:number){
   temporaryPath(site,path);
   return site.store.raw.transaction(()=>{
     const total=site.store.raw.prepare('SELECT COUNT(*) count,COALESCE(SUM(bytes),0) bytes FROM staged_requests').get() as {count:number;bytes:number};
@@ -26,8 +29,8 @@ export function registerStagedRequest(site:Site,path:string,kind:string,maximum:
     return id;
   }).immediate();
 }
-export function closeStagedRequest(site:Site,id:string,bytes:number){site.store.raw.prepare('UPDATE staged_requests SET bytes=?,active_until=0 WHERE id=?').run(bytes,id);}
-export async function spoolRequest(site:Site,request:Request,kind:string,maximum:number){
+export function closeStagedRequest(site:Pick<Site, 'store'>,id:string,bytes:number){site.store.raw.prepare('UPDATE staged_requests SET bytes=?,active_until=0 WHERE id=?').run(bytes,id);}
+export async function spoolRequest(site:Pick<Site, 'root' | 'settings' | 'store'>,request:Request,kind:string,maximum:number){
   if(!request.body||Number(request.headers.get('content-length'))>maximum)throw new WeavaError('请求内容超过大小限制或为空。',413);
   const path='uploads/request-'+randomUUID()+'.json',id=registerStagedRequest(site,path,kind,maximum);
   let bytes=0,file:Awaited<ReturnType<typeof open>>|undefined,finished=false;
@@ -41,11 +44,11 @@ export async function spoolRequest(site:Site,request:Request,kind:string,maximum
     await file.sync();finished=true;return {id,path,sha256:hash.digest('hex')};
   }finally{reader.releaseLock();await file?.close();closeStagedRequest(site,id,bytes);if(!finished)site.store.raw.prepare('UPDATE staged_requests SET expires=0 WHERE id=?').run(id);}
 }
-export function expireUploads(site:Site,clock=Date.now()){
+export function expireUploads(site:Pick<Site, 'store'>,clock=Date.now()){
   if(!site.store.raw.prepare("SELECT 1 FROM media_uploads WHERE status='receiving' AND expires<? AND lease_until<=? LIMIT 1").get(clock,clock))return;
   site.store.raw.prepare("UPDATE media_uploads SET status='expired' WHERE status='receiving' AND expires<? AND lease_until<=?").run(clock,clock);
 }
-export function cancelUpload(site:Site,id:string){
+export function cancelUpload(site:Pick<Site, 'job' | 'store'>,id:string){
   return site.store.raw.transaction(()=>{
     const row=site.store.raw.prepare('SELECT * FROM media_uploads WHERE id=?').get(id) as any;if(!row)throw new WeavaError('上传不存在。',404);
     if(row.status==='complete'||row.status==='purged')return {id,status:row.status};
@@ -55,7 +58,7 @@ export function cancelUpload(site:Site,id:string){
   }).immediate();
 }
 interface Candidate {id:string;kind:'upload'|'request';path:string;bytes:number;stamp:string}
-function inventory(site:Site){
+function inventory(site:TemporaryFilesSite){
   expireUploads(site);const clock=Date.now(),files:Candidate[]=[],skipped:{path:string;reason:string}[]=[];
   const add=(id:string,kind:Candidate['kind'],path:string)=>{
     try{const target=temporaryPath(site,path),stat=existsSync(target)?lstatSync(target):null;if(stat&&!stat.isFile())throw new Error('不是普通文件。');files.push({id,kind,path,bytes:stat?.size??0,stamp:stat?`${stat.ino}:${stat.size}:${stat.mtimeMs}`:'missing'});}
@@ -65,8 +68,8 @@ function inventory(site:Site){
   for(const row of site.store.raw.prepare("SELECT r.* FROM staged_requests r LEFT JOIN jobs j ON j.id=r.job_id WHERE r.active_until<=? AND COALESCE(j.status,'') NOT IN ('queued','running') AND NOT EXISTS (SELECT 1 FROM jobs active WHERE active.status IN ('queued','running') AND json_extract(active.data,'$.payload.sourceId')=r.id) AND (r.expires<=? OR r.kind<>'import-source' AND j.status IN ('complete','failed','cancelled','recovery_required')) ORDER BY r.id LIMIT 100").all(clock,clock) as StagedRequest[])add(row.id,'request',row.path);
   return {files,skipped};
 }
-export function previewTemporaryCleanup(site:Site){const {files,skipped}=inventory(site);return {files:files.map(({stamp,...row})=>row),skipped,bytes:files.reduce((sum,row)=>sum+row.bytes,0),review:digest(files)};}
-export function cleanupTemporaryFiles(site:Site,review:string){
+export function previewTemporaryCleanup(site:TemporaryFilesSite){const {files,skipped}=inventory(site);return {files:files.map(({stamp,...row})=>row),skipped,bytes:files.reduce((sum,row)=>sum+row.bytes,0),review:digest(files)};}
+export function cleanupTemporaryFiles(site:TemporaryFilesSite,review:string){
   return site.store.raw.transaction(()=>{
     const {files}=inventory(site);if(digest(files)!==review)throw new WeavaError('暂存文件或任务状态已变化，请重新检查。',409);
     // The short write transaction excludes chunk claims and new processing jobs.

@@ -16,7 +16,7 @@ function localAttachment(directory: string, url: URL) {
   return path;
 }
 export async function prepareWxrAttachments(
-  site: Site,
+  site: Pick<Site, 'media' | 'root' | 'settings'>,
   initial: ReturnType<typeof convertWxr>,
   options: WxrOptions,
   progress: (message: string) => void,

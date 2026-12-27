@@ -33,6 +33,12 @@ export * from './wordpress-statistics.ts';
 export * from './wordpress-statistics-export.ts';
 export * from './history-archive.ts';
 export * from './programs.ts';
+export {
+  checkProgramUpgrade,
+  applyProgramUpgrade,
+  recoverProgramUpgrade,
+  type UpgradePlan,
+} from './legacy-program-upgrade.ts';
 export * from './seo.ts';
 export * from './seo-audit.ts';
 export * from './search-data.ts';

@@ -1,3 +1,4 @@
+import { runtimePort } from '../../runtime-common/src/runtime-port.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,7 +10,7 @@ export async function checkService(
   root: string,
   options: { homepage?: boolean; agent?: string } = {},
 ) {
-  const origin = 'http://127.0.0.1:' + descriptor(root).port;
+  const origin = 'http://127.0.0.1:' + runtimePort(root, descriptor(root).port);
   const headers = {
     Authorization: 'Bearer ' + readFileSync(join(root, 'cli-token'), 'utf8'),
     'User-Agent': options.agent ?? 'WeavaCheck',

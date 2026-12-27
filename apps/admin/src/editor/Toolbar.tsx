@@ -31,6 +31,7 @@ import {
 } from 'lexical';
 
 import { MediaNode } from './nodes.tsx';
+import {normalizeContentUrl, safeContentUrl} from '@weava/contracts';
 import {exportMarkdown} from './transformers.tsx';
 import {markdownNodes} from './markdown.ts';
 import {ButtonLinkNode, DetailsNode, FootnoteNode} from './WritingNodes.tsx';
@@ -222,26 +223,32 @@ export function Toolbar({
         }); setInsert(null);
       }}/>}
       {link && (
-        <div className="inline-input">
+        <form className="inline-input" onSubmit={event => {
+          event.preventDefault();
+          const address = normalizeContentUrl(url);
+          if (!address || !safeContentUrl(address, true)) return;
+          onEdit();
+          editor.update(() => {
+            if (linkSelection.current) $setSelection(linkSelection.current);
+            $insertNodes([new MediaNode(address, '', 'video'), $createParagraphNode()]);
+          });
+          setLink(null);
+        }}>
           <input
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://…"
+            required
+            autoFocus
+            onChange={event => {
+              const address = normalizeContentUrl(event.target.value);
+              event.target.setCustomValidity(address && safeContentUrl(address, true) ? '' : '请填写有效的视频网址。');
+              setUrl(event.target.value);
+            }}
+            onKeyDown={event => {if (event.key === 'Escape') setLink(null);}}
+            placeholder="粘贴 YouTube、哔哩哔哩、X 或视频文件链接"
             aria-label="链接地址"
           />
-          <button
-            onClick={() => {
-              editor.update(() => {
-                if (linkSelection.current) $setSelection(linkSelection.current);
-                $insertNodes([new MediaNode(url, '', 'video')]);
-              });
-              setLink(null);
-            }}
-          >
-            插入视频
-          </button>
-
-        </div>
+          <button type="submit">插入视频</button>
+        </form>
       )}
     </ToolbarOutlet>
   );

@@ -6,8 +6,11 @@ import { queryDrafts } from './query.ts';
 import { siteFeatures } from './site-features.ts';
 import type { Site } from './site.ts';
 import { projectTerms } from './taxonomy.ts';
+
+type EntryReader = Pick<Site, 'entryStore'>;
+
 export function queryAdminEntries(
-  site: Site,
+  site: Pick<Site, 'entryStore' | 'media' | 'root' | 'visibleRelease'>,
   analytics: Pick<Analytics, 'viewTotals'>,
   engagement: Pick<Engagement, 'countsFor'>,
   options: Parameters<typeof queryDrafts>[1],
@@ -15,7 +18,7 @@ export function queryAdminEntries(
   return site.entryStore.read(() => readAdminEntries(site, analytics, engagement, options));
 }
 function readAdminEntries(
-  site: Site,
+  site: Pick<Site, 'entryStore' | 'media' | 'root' | 'visibleRelease'>,
   analytics: Pick<Analytics, 'viewTotals'>,
   engagement: Pick<Engagement, 'countsFor'>,
   options: Parameters<typeof queryDrafts>[1],
@@ -73,17 +76,17 @@ function readAdminEntry(site: Pick<Site, 'entryStore' | 'terms'>, id: string) {
     ),
   };
 }
-export const contentTypes = (site: Pick<Site, 'entryStore'>) => site.entryStore.types();
+export const contentTypes = (site: EntryReader) => site.entryStore.types();
 export function entryIdAtPath(site: Pick<Site, 'entryStore' | 'settings'>, input: string) {
   const path = new URL(input, site.settings().value.domain).pathname;
   return site.entryStore.idAtPath(path);
 }
-export function entryLabel(site: Pick<Site, 'entryStore'>, id: string) {
+export function entryLabel(site: EntryReader, id: string) {
   return site.entryStore.labels([id]).get(id) ?? { title: id, path: '' };
 }
-export function commentEntryLabels(site: Pick<Site, 'entryStore'>, ids: readonly string[]) {
+export function commentEntryLabels(site: EntryReader, ids: readonly string[]) {
   return site.entryStore.labels(ids);
 }
-export function commentEntryIds(site: Pick<Site, 'entryStore'>, query = '') {
+export function commentEntryIds(site: EntryReader, query = '') {
   return site.entryStore.matchingIds(query);
 }

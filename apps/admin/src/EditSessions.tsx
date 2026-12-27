@@ -8,7 +8,7 @@ export function EditSessionsProvider({ children }: { children: ReactNode }) {
   const guards = useRef(new Set<Guard>()), [,render] = useState(0);
   const pending = useRef(new Set<() => Promise<void> | null>());
   const records=useRef(new Map<string,EditSession<any>>());
-  const allGuards=():Guard[]=>[...guards.current,...[...records.current].filter(([,session])=>![...guards.current].some(guard=>guard.session===session)).map(([label,session])=>({label,session,dirty:()=>session.dirty,save:session.save,discard:session.discard}))];
+  const allGuards=():Guard[]=>[...guards.current,...[...records.current].filter(([,session])=>![...guards.current].some(guard=>guard.session===session)).map(([label,session])=>({label,session,dirty:()=>session.pending,save:session.save,discard:session.discard}))];
   const [failure,setFailure] = useState<{ guard: Guard; error: string; resolve: (discard: boolean) => void } | null>(null);
   const changed = () => render(value => value + 1);
   const register = (guard: Guard) => { guards.current.add(guard); changed(); return () => { guards.current.delete(guard); changed(); }; };
@@ -21,8 +21,12 @@ export function EditSessionsProvider({ children }: { children: ReactNode }) {
     }
   }
   async function flush() {
-    await prepare();
-    for (const guard of allGuards()) if (guard.dirty()) {
+    const handled=new Set<Guard>();
+    for (;;) {
+      await prepare();
+      const guard=allGuards().find(item => (item.session || !handled.has(item)) && item.dirty());
+      if(!guard)return;
+      handled.add(guard);
       try { await guard.save(); }
       catch (error: any) {
         const discard = await new Promise<boolean>(resolve => setFailure({guard,error:error.message,resolve}));
@@ -71,7 +75,7 @@ export function useManagedRecord<R extends EditableRecord>(initial: R | null, wr
       return latest.current(row);
     },()=>{render(value=>value+1);queueMicrotask(manager.changed);},(...args)=>latestOptions.current.saved?.(...args),options.preserve?row=>latestOptions.current.preserve!(row):undefined);
   useEffect(()=>()=>{if(!session.dirty&&!session.saving&&manager.records.get(label)===session)manager.records.delete(label);},[manager,label,session]);
-  useEditGuard(label,()=>session.dirty,session.save,()=>{session.discard();options.discard?.();},session,options.closeMessage);
+  useEditGuard(label,()=>session.pending,session.save,()=>{session.discard();options.discard?.();},session,options.closeMessage);
   const autoSave = useAutosave(session, options.autosave);
   return {record:session.record,setRecord:session.change,session,autoSave};
 }

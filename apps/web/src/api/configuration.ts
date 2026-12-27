@@ -1,9 +1,9 @@
 import { layouts, saveLayout } from '@weava/core/render';
-import { contentTypes } from '@weava/core/content';
+import { contentTypes, saveConfiguration } from '@weava/core/content';
 import { resolveSiteInfo } from '@weava/core/content';
 
 import type { AdminHandlers, ApiServices } from './types.ts';
-export function configurationHandlers(services: Pick<ApiServices, 'site'>) {
+export function configurationHandlers(services: Pick<ApiServices, 'site' | 'jobs'>) {
   const { site } = services;
 
   return {
@@ -12,7 +12,7 @@ export function configurationHandlers(services: Pick<ApiServices, 'site'>) {
     },
     siteInfo:async()=>resolveSiteInfo(site),
     saveSettings: async ({ body: data }) => {
-      return site.saveSettings(data.value, data.revision);
+      return saveConfiguration(site,services.jobs,'settings',data.apply,()=>site.saveSettings(data.value,data.revision));
     },
     types: async () => {
       return contentTypes(site);
@@ -24,7 +24,7 @@ export function configurationHandlers(services: Pick<ApiServices, 'site'>) {
       return site.terms();
     },
     saveTerm: async ({ body: data }) => {
-      return site.saveTerm(data.value, data.revision ?? null);
+      return saveConfiguration(site,services.jobs,'term',data.apply,()=>site.saveTerm(data.value,data.revision??null));
     },
     layouts: async () => {
       return layouts(site);

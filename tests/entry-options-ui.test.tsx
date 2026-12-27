@@ -104,6 +104,7 @@ it.each(['be6c2282', 'be6c2282-2eb6-4309-a84b-10b074642c5a'])('keeps automatic n
   expect(input.value).toBe('');
   expect(current.update).toHaveBeenLastCalledWith(expect.objectContaining({path:'/writing/'+slug+'/'}));
   await fill(input, 'A Writing Guide');
+  expect(current.update).toHaveBeenLastCalledWith({path:'/writing/a-writing-guide/'});
   expect(field.textContent).toBe('英文标题');
   await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',bubbles:true})));
   expect(input.value).toBe('a-writing-guide');

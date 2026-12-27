@@ -155,6 +155,6 @@ Framework changes need a new program build. Put custom Astro or React pages in t
 
 ## License and third-party resources
 
-The framework is licensed under **AGPL-3.0-only**. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Site articles, source media, analytics, and private configuration are outside this repository's software distribution.
+The framework is licensed under **AGPL-3.0-only**. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The distribution excludes site owners’ articles, uploads, analytics, and private configuration. It includes eight default cover photographs and sixteen thumbnails. See the [image inventory](apps/web/public/default-covers/sources.json) for credits, sources, and license information.
 
 Third-party dependencies retain their own licenses; see the [dependency inventory](docs/dependencies.json). The admin analytics map uses [Natural Earth's public-domain country boundaries](https://www.naturalearthdata.com/about/terms-of-use/). Optional geolocation uses separately downloaded [DB-IP Lite](https://db-ip.com/db/lite.php) data with attribution under CC BY 4.0. Full source notices are in NOTICE.

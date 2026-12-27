@@ -33,7 +33,7 @@ scripts/run.ps1 --site E:\WeavaSites\my-blog migrate wordpress --source D:\Data\
 scripts/run.ps1 --site E:\WeavaSites\my-blog migrate wordpress --source D:\Data\wordpress-export\download
 ```
 
-公开文章保持公开，私密文章以仅站主可读的已发布内容保存，空自动草稿只保留原始资料。图片按内容散列去重并生成响应式尺寸，原上传地址、WordPress ID 查询链接和旧 slug 建立本地跳转。来源检查失败或目标内容已被人工修改时停止；重复导入相同资料不创建重复文章或新公开版本。运行迁移前停止目标实例。
+公开文章保持公开，私密文章以仅站主可读的已发布内容保存，空自动草稿只保留原始资料。图片按内容散列去重并生成响应式尺寸，原上传地址、WordPress ID 查询链接和旧 slug 建立本地跳转。预检和正式导入都会检查目标端编辑和删除。遇到冲突会停止，即使来源未变也不会重建已删除的文章。仅将本次变动的公开文章、撤下项、导入设置和对应跳转纳入发布，其他工作稿不受影响。重复导入相同资料不创建重复文章或新公开版本。运行迁移前停止目标实例。
 
 迁移报告为 `imports/wordpress-migration-report.json`。`scripts/wordpress-check.ts` 核对所有文章原文可见文字、原路径、分类标签、封面校验值、图片 HTTP 入口及私密文章对访客的隔离。数据导入和本地预览不切换线上 WordPress。
 
@@ -85,7 +85,9 @@ scripts/run.ps1 --site E:\Code\WeavaSites\crypto-blacknico migrate crypto --sour
 scripts/run.ps1 --site E:\Code\WeavaSites\crypto-blacknico migrate crypto --source E:\Code\crypto.blacknico.com --capture D:\Tools\cache\weava\crypto-capture
 ```
 
-迁移保留网址、稳定编号、公开状态、工作稿、历史、分类、图片、字幕、来源及统计。原创文章恢复为 Markdown 工作稿；来源文章为可编辑 HTML。原始文件另存在 imports/legacy。
+迁移保留网址、稳定编号、公开状态、工作稿、历史、分类、图片、字幕、来源及统计。原创文章恢复为 Markdown 工作稿；来源文章为可编辑 HTML。原始文件另存在 `imports/legacy`。已有站点的 `site.json` 保持原样。试跑和正式导入都核对文章、仅有草稿的内容及已导入设置的目标修订。重复迁移仅发布需要更新的公开版本，然后在同一事务内恢复工作稿。
+
+文件、扩展和统计在站点旁的临时目录准备。若应用时失败，会回退已切换的文件和未提交的数据库修改。异常退出后若仍有 `.import.json`，保持停站并重新执行原迁移命令。程序先根据数据库提交记录决定完成切换或还原原文件。请保留日志和临时目录直到恢复完成。
 
 为了保留已有视觉和复杂交互，旧页面使用明确标记的兼容布局。文章正文仍是独立可编辑内容，标题、导航和已发布内容引用在运行时更新；来源页面没有被截图或丢弃。普通新站使用原生通用区块。旧页面布局可以在页面搭建器中保留兼容区块，并逐步替换为通用区块。
 

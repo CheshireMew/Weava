@@ -1,5 +1,6 @@
 import { escapeHtml } from './html.ts';
 import {normalizeContentUrl} from '@weava/contracts';
+import {videoLink} from './video-links.ts';
 /** Portable writing styles shared by the editor, Markdown and published pages. */
 export const textColors = {
   accent: { label: '主题色', value: '#d63d0b' },
@@ -36,6 +37,10 @@ export interface MarkdownMedia {
   href?: string;
 }
 export function markdownMedia(media: MarkdownMedia) {
+  if (media.kind === 'video' && !media.caption) {
+    const video = videoLink(media.url);
+    if (video) return video.url;
+  }
   if (media.kind === 'video' || media.kind === 'audio')
     return `<figure><${media.kind} src="${escapeHtml(media.url)}" controls preload="metadata"></${media.kind}>${media.caption ? '<figcaption>' + escapeHtml(media.caption) + '</figcaption>' : ''}</figure>`;
   let source =

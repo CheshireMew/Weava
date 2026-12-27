@@ -1,3 +1,4 @@
+import type { PublicationSite } from './publication-context.ts';
 import type { Release } from '@weava/contracts';
 import { WeavaError } from '@weava/contracts';
 import { now, uuid } from '../../runtime-common/src/identity.ts';
@@ -18,6 +19,9 @@ import {
 } from './publication.ts';
 import type { Site } from './site.ts';
 
+type ScheduleStore = Pick<Site, 'store'>;
+
+
 export interface PublicationSchedule {
   id: string;
   entryId: string;
@@ -31,7 +35,7 @@ export interface PublicationSchedule {
   error?: string;
 }
 const scope = 'publication-schedule';
-export function schedules(site: Site, entryId?: string) {
+export function schedules(site: ScheduleStore, entryId?: string) {
   if (entryId)
     return (
       site.store.raw
@@ -47,18 +51,20 @@ export function schedules(site: Site, entryId?: string) {
     }));
   return site.store.list(scope).sort((a, b) => b.value.createdAt.localeCompare(a.value.createdAt));
 }
+import {directWrite,type CommitWrite} from './job-receipts.ts';
 export function schedulePublication(
-  site: Site,
+  site: PublicationSite,
   entryId: string,
   revision: number,
   dueAt: string,
   clock = Date.now(),
+  commit:CommitWrite=directWrite,
 ) {
   const time = Date.parse(dueAt);
   if (!Number.isFinite(time) || time <= clock)
     throw new WeavaError('定时发布时间需要晚于当前时间。');
   const prepared = preparePublication(site, { ids: [entryId], revisions: { [entryId]: revision } });
-  return site.store.raw
+  return commit(()=>site.store.raw
     .transaction(() => {
       assertPublicationCurrent(site, prepared);
       const row = site.store.get('entry', entryId);
@@ -83,9 +89,9 @@ export function schedulePublication(
       };
       return site.store.put(scope, value.id, value, null, '安排定时发布');
     })
-    .immediate();
+    .immediate());
 }
-export function cancelSchedule(site: Site, id: string, revision: number) {
+export function cancelSchedule(site: ScheduleStore, id: string, revision: number) {
   return site.store.raw
     .transaction(() => {
       const row = site.store.get(scope, id);
@@ -103,7 +109,7 @@ export function cancelSchedule(site: Site, id: string, revision: number) {
     })
     .immediate();
 }
-export function retrySchedule(site: Site, id: string, revision: number, clock = Date.now()) {
+export function retrySchedule(site: ScheduleStore, id: string, revision: number, clock = Date.now()) {
   return site.store.raw
     .transaction(() => {
       const row = site.store.get(scope, id);
@@ -134,7 +140,7 @@ export function retrySchedule(site: Site, id: string, revision: number, clock = 
     .immediate();
 }
 function scheduleExecution(
-  site: Site,
+  site: ScheduleStore,
   row: NonNullable<ReturnType<Site['store']['get']>>,
   clock: number,
   jobId?: string,
@@ -159,7 +165,7 @@ function scheduleExecution(
   };
 }
 function failSchedule(
-  site: Site,
+  site: ScheduleStore,
   row: NonNullable<ReturnType<Site['store']['get']>>,
   error: unknown,
 ) {
@@ -169,13 +175,13 @@ function failSchedule(
     error,
   );
 }
-function dueSchedules(site: Site, clock: number) {
+function dueSchedules(site: ScheduleStore, clock: number) {
   return duePublications(site.store, [scope], clock, 20).map((row) =>
     site.store.get(scope, row.id)!,
   );
 }
 export function runSchedules(
-  site: Site,
+  site: PublicationSite,
   clock = Date.now(),
   onlyId?: string,
   reviewRevision?: number | null,
@@ -207,7 +213,7 @@ export function runSchedules(
   return { completed, failed };
 }
 export async function runScheduledPublication(
-  site: Site,
+  site: PublicationSite,
   id: string,
   revision: number,
   validate: (release: Release) => Promise<void>,
@@ -241,7 +247,7 @@ export async function runScheduledPublication(
   }
 }
 export async function runSchedulesAsync(
-  site: Site,
+  site: PublicationSite,
   validate: (release: Release) => Promise<void>,
   clock = Date.now(),
 ) {
@@ -261,7 +267,7 @@ export async function runSchedulesAsync(
 }
 /** The live site's timer only selects and queues work. Preparation runs in the managed worker. */
 export function queueScheduledPublications(
-  site: Pick<Site, 'store'>,
+  site: ScheduleStore,
   jobs: Pick<JobRunner, 'enqueue'>,
   clock = Date.now(),
 ) {

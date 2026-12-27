@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Site, planHistoryArchive, archiveHistory, restoreHistoryArchive, verifyHistoryArchive, historyArchiveContents, historyArchives, compactDatabase, schedulePublication } from '@weava/core';
 import { entrySchema } from '@weava/contracts';
+import {legacyStorage} from './fixtures/legacy-storage.ts';
 import {searchRelease} from '../packages/core/src/publication-store.ts';
 const base = (process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests')+'/history-archive-' + Date.now(), sites: Site[] = []; let sequence = 0;
 const create = () => { const site = new Site(base + '/' + sequence++); sites.push(site); return site; };
@@ -16,6 +17,53 @@ const seed = (site: Site) => {
 };
 afterEach(() => sites.splice(0).forEach((site) => site.close()));
 describe('reversible history maintenance',()=>{
+  it('keeps v21 release rows usable across new publications and rollback',()=>{
+    const original=create();
+    const first=original.saveEntry(entrySchema.parse({id:'old',title:'Legacy',kind:'page',path:'/legacy/',status:'published'}),null);
+    const old=original.publish(),root=original.root;
+    const raw=original.store.raw.prepare('SELECT data FROM releases WHERE id=?').pluck().get(old.id);
+    legacyStorage(original.store.raw,21);
+    original.close();sites.splice(sites.indexOf(original),1);
+    const site=new Site(root,{mode:'migrate'});sites.push(site);
+    expect(site.store.raw.prepare('SELECT data FROM releases WHERE id=?').pluck().get(old.id)).toBe(raw);
+    expect(site.search('Legacy')).toHaveLength(1);
+    const second=site.saveEntry({...first.value,title:'Modern'},first.revision);
+    site.publish({ids:[first.id]});
+    expect(site.search('Modern')).toHaveLength(1);
+    expect(site.entryStore.publishedRevision(first.id)).toBe(second.revision);
+    site.rollback(old.id);
+    expect(site.entryStore.publishedRevision(first.id)).toBe(first.revision);
+    expect(site.search('Legacy')).toHaveLength(1);
+  });
+  it('shares unchanged catalog pages, revisions and search rows through archival, restore and rollback',async()=>{
+    const site=create(),db=site.store.raw;
+    for(let i=0;i<40;i++)site.saveEntry(entrySchema.parse({id:'doc-'+i,title:'Original '+i,kind:'page',path:'/doc-'+i+'/',status:'published'}),null);
+    const before=site.publish();
+    const counts=()=>['publication_members','published_entry_revisions',"publication_objects WHERE kind='catalog-page'"].map(table=>
+      (db.prepare('SELECT count(*) n FROM '+table).get() as {n:number}).n);
+    const previous=counts(),selected=site.store.get('entry','doc-7')!;
+    const row=site.saveEntry({...selected.value,title:'Replacement'},selected.revision);
+    const after=site.publish({ids:[row.id]});
+    expect(counts()).toEqual(previous.map(value=>value+1));
+    const revision=()=>db.prepare('SELECT revision FROM current_entry_revisions WHERE entry_id=?').pluck().get(row.id);
+    expect(revision()).toBe(row.revision);
+    expect(site.search('Replacement').map(item=>item.id)).toEqual([row.id]);
+    expect(searchRelease(db,before,'Replacement')).toHaveLength(0);
+    const plan=planHistoryArchive(site,options),archive=await archiveHistory(site,options,plan.review);
+    expect(counts()).toEqual(previous);
+    expect(site.release(after.id)?.entries).toHaveLength(40);
+    expect(site.search('Original')).toHaveLength(39);
+    restoreHistoryArchive(site,archive.id!);
+    site.rollback(before.id);
+    expect(revision()).toBe(selected.revision);
+    expect(site.search('Original')).toHaveLength(40);
+    expect(site.release()!.entries.find(item=>item.id===row.id)?.title).toBe('Original 7');
+    const restored=counts();
+    site.publish({scope:'entries',withdrawIds:['doc-3']});
+    expect(counts()).toEqual([restored[0],restored[1],restored[2]+1]);
+    expect(site.release()?.entries.some(item=>item.id==='doc-3')).toBe(false);
+    expect(site.search('Original')).toHaveLength(39);
+  });
   it('serves the exact lazy body to an existing reader after the old release is archived',async()=>{
     const site=create();const first=site.saveEntry(entrySchema.parse({id:'old',kind:'page',title:'Old',path:'/old/',document:{version:1,format:'markdown',source:'First body'}}),null);
     site.publish({ids:[first.id]});const reader=new Site(site.root);sites.push(reader);const pinned=reader.release()!;

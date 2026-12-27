@@ -13,7 +13,7 @@ export function checkModuleBoundaries() {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       const file = join(root, entry.name).replaceAll('\\', '/');
       if (entry.isDirectory()) walk(file);
-      else if (/\.(?:tsx?|astro)$/.test(file)) files.push(file);
+      else if (/\.(?:tsx?|astro|js)$/.test(file)) files.push(file);
     }
   }
   for (const root of [
@@ -28,15 +28,16 @@ export function checkModuleBoundaries() {
     'packages/crypto-migration/compat',
     'apps/admin/src',
     'apps/web/src',
+    'apps/web/public',
   ])
     walk(root);
   files.push('packages/crypto-extension/program-package.ts');
   const paths = new Set(files),
     edges = new Map<string, string[]>();
   for (const file of files) {
-    const ast = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true),
-      targets: string[] = [];
+    const source = readFileSync(file, 'utf8');
     if (file.startsWith('apps/web/src/api/')) {
+      const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
       const inspect = (node: any) => {
         if (ts.isPropertyAccessExpression(node) && node.name.text === 'store')
           throw new Error('HTTP 接口应通过业务服务访问数据：' + file);
@@ -44,8 +45,7 @@ export function checkModuleBoundaries() {
       };
       inspect(ast);
     }
-    targets.push(...checkModuleSource(file, readFileSync(file, 'utf8'), paths));
-    edges.set(file, targets);
+    edges.set(file, checkModuleSource(file, source, paths, true));
   }
   const complete = new Set<string>(),
     active = new Set<string>(),
@@ -65,7 +65,7 @@ export function checkModuleBoundaries() {
   }
   for (const file of files) visit(file);
   console.log(
-    `模块依赖检查通过：${files.length} 个源码文件（含 Astro、类型与动态导入），无静态执行依赖环。`,
+    `模块依赖检查通过：${files.length} 个源码文件（含 Astro、类型与动态导入），静态与动态加载均无运行依赖环。`,
   );
 }
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename))

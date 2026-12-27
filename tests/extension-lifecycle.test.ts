@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -104,4 +104,27 @@ describe('extension declaration and lifecycle', () => {
     const old = create({ old: `export default()=>({id:'old',apiVersion:1,version:'1.0.0'});` }); old.store.put('extension-installed', 'old', { version: '2.0.0', schemaVersion: 2 }, null);
     expect((await open(old)).status()[0].error).toContain('数据版本较新');
   });
+});
+
+it('recovers the extension gate after job lookup, marker write and marker release failures', async()=>{
+ const site=create({base:core},{base:false}), events:string[]=[],manager=await open(site,events);
+ vi.spyOn(site,'activeJobs').mockImplementationOnce(()=>{throw new Error('jobs busy')});
+ await expect(manager.setEnabled('base',true,null)).rejects.toThrow('jobs busy');
+ const write=site.store.setState.bind(site.store);
+ const marker=vi.spyOn(site.store,'setState').mockImplementationOnce(()=>{throw new Error('write busy')});
+ await expect(manager.setEnabled('base',true,null)).rejects.toThrow('write busy');
+ let fail=true;
+ marker.mockImplementation((key,value)=>{
+   if(fail && key==='extension-transition' && value===''){fail=false;throw new Error('cleanup busy')}
+   return write(key,value);
+ });
+ const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+ try {
+   await manager.setEnabled('base',true,null);
+   expect(events).toContain('start:base');
+   await vi.waitFor(()=>expect(site.store.state('extension-transition')).toBe(''));
+   expect(log).toHaveBeenCalled();
+   await manager.setEnabled('base',false,manager.status()[0].configRevision);
+   expect(events).toContain('stop:base');
+ } finally { log.mockRestore(); }
 });

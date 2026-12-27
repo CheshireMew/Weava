@@ -71,14 +71,22 @@ export function projectPublicationEntries(
 
 export function projectPublicationTerms(
   site: Pick<PublicationSite, 'store' | 'terms'>,
-  context: Pick<PublicationSnapshot, 'previous' | 'scope' | 'watch'>,
+  context: Pick<PublicationSnapshot, 'previous' | 'scope' | 'watch' | 'application'>,
   entries: Map<string, PublishedEntry>,
 ) {
   const { previous, scope, watch } = context;
   const terms: Term[] =
-    ['entries', 'layouts', 'routes'].includes(scope) && previous
+    (context.application || ['entries', 'layouts', 'routes'].includes(scope)) && previous
       ? [...(previous.terms ?? [])]
       : site.terms().map((row) => row.value);
+  if (context.application && previous) {
+    for (const id of Object.keys(context.application.terms)) {
+      const term=site.store.get('term',id)!.value;
+      const index=terms.findIndex(old=>old.id===id);
+      if(index<0) terms.push(term);
+      else terms[index]=term;
+    }
+  }
   const previousEntries = new Map(previous?.entries.map((entry) => [entry.id, entry]) ?? []);
   const unchangedTerms = !!previous && digest(terms) === digest(previous.terms ?? []);
   for (const entry of entries.values()) {

@@ -31,7 +31,7 @@ export async function superviseJob(root:string,id:string){
           cancelled=!!current.cancelRequestedAt;errorText=cancelled?'任务已取消。':'任务超过执行期限，已停止；可检查结果后重试。';
           stopping=true;void thread.terminate().catch(error=>console.error(error));return;
         }
-        if(clock-lastBeat>=1000){site.updateJob(id,{heartbeatAt:clock});lastBeat=clock;}
+        if(clock-lastBeat>=1000){site.jobStore.heartbeat(id, clock);lastBeat=clock;}
       }catch(error:any){if(!['SQLITE_BUSY','SQLITE_LOCKED'].includes(error.code))console.error('任务监督检查失败：',error);}
     };
     timer=setInterval(tick,100);

@@ -1,8 +1,9 @@
+import { Site } from '@weava/core/site';
+import { withInstanceMaintenance } from '@weava/core/maintenance';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { readOwnerPassword } from '../owner-input.ts';
 import { checkedLocalOwnerLink, localOwnerStatus } from '../owner-links.ts';
-import { Site, withInstanceMaintenance } from '@weava/core';
 import type { CliContext } from '../context.ts';
 
 export function registerOwnerCommands({

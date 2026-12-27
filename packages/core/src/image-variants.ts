@@ -1,3 +1,4 @@
+import {directWrite,type CommitWrite} from './job-receipts.ts';
 import { imagePresetSchema, imageSpecSchema, WeavaError } from '@weava/contracts';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,14 +7,18 @@ import { digest, now } from '../../runtime-common/src/identity.ts';
 import { inside } from '../../runtime-common/src/paths.ts';
 import type { Site } from './site.ts';
 import { digestFileAsync } from './file-io.ts';
-export const imagePresets = (site: Site) => site.media.presets();
-export function saveImagePreset(site: Site, value: unknown, revision: number | null) {
+
+type VariantMedia = Pick<Site, 'media'>;
+
+export const imagePresets = (site: VariantMedia) => site.media.presets();
+export function saveImagePreset(site: VariantMedia, value: unknown, revision: number | null) {
   const preset = imagePresetSchema.parse(value);
   return site.media.savePreset(preset.id, preset, revision);
 }
 export async function imageVariant(
-  site: Site,
+  site: Pick<Site, 'media' | 'root'>,
   input: { id: string; revision: number; presetId?: string; spec?: unknown },
+  commit:CommitWrite=directWrite,
 ) {
   const media = site.media.get(input.id);
   if (!media || media.revision !== input.revision)
@@ -32,7 +37,7 @@ export async function imageVariant(
   const url = '/media/optimized/variant-' + key + '.' + spec.format,
     path = inside(site.root, url.slice(1));
   const current = site.media.variant(key);
-  if (current && existsSync(path)) return current;
+  if (current && existsSync(path)) return commit(()=>current);
   const rawMetadata = await sharp(source, { limitInputPixels: 32000000 }).metadata();
   const metadata = rawMetadata.autoOrient ?? rawMetadata;
   if (!metadata.width || !metadata.height) throw new WeavaError('只能为图片生成规格。');
@@ -60,6 +65,7 @@ export async function imageVariant(
     .resize({ width: spec.width, height: spec.height, fit: spec.fit, withoutEnlargement: true })
     .toFormat(spec.format, { quality: spec.quality })
     .toFile(path);
+  return commit(()=>{
   if (site.media.get(input.id)?.revision !== input.revision)
     throw new WeavaError('生成期间媒体已变化，请重新生成。', 409);
   return site.media.saveVariant(key, {
@@ -73,7 +79,8 @@ export async function imageVariant(
     focalPoint: media.value.focalPoint ?? { x: 50, y: 50 },
     createdAt: now(),
   });
+  });
 }
 
-export const mediaVariants = (site: Pick<Site, 'media'>, id: string | null) =>
+export const mediaVariants = (site: VariantMedia, id: string | null) =>
   site.media.variants(id);

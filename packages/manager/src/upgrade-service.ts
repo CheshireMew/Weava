@@ -38,11 +38,14 @@ export async function verifyActivatedProxy(origin: string | undefined, probe: { 
 }
 export async function restoreUpgradeData(home: string, root: string, program: Program, point: string, journalFile: string, error?: unknown) {
   await withLease(home, root, program, async () => {
+    // Persist the decision before moving the first file. A restarted recovery
+    // must never activate partially replaced data, even after --restore-data.
+    atomic(journalFile, {...json<any>(journalFile),status:'restoring'});
     restoreCheckpoint(point, root);
     atomic(journalFile, { ...json<any>(journalFile), status: 'rolled-back', ...(error !== undefined ? { error: String(error) } : {}) });
   });
 }
-export async function startCheckedSite(home: string, root: string, id: string, validation = false) {
-  await requestHost(home, 'start', { id, ...(validation ? { validation: true } : {}) });
+export async function startCheckedSite(home: string, root: string, id: string, validation = false, launch?: {port:number; server?: import('./host.ts').ServerOptions}) {
+  await requestHost(home, 'start', { id, ...launch, ...(validation ? { validation: true } : {}) });
   await checkService(root, { agent: 'WeavaUpgradeCheck' });
 }

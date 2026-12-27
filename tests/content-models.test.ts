@@ -40,7 +40,11 @@ describe('content model rules across all entry points', () => {
     expect(()=>site.saveEntry(bad,null)).toThrow(/不允许/);
     expect(()=>importSite(site,{version:1,entries:[bad]})).toThrow(/不允许/);expect(site.store.get('entry',bad.id)).toBeNull();
     expect(()=>site.saveType({...model.value,allowedBlocks:['richtext']},model.revision)).toThrow(/不兼容/);
-    const working=site.saveEntry({...row.value,blocks:[]},row.revision);site.saveType({...model.value,allowedBlocks:[]},model.revision);
+    const working=site.saveEntry({...row.value,blocks:[]},row.revision);
+    const reviewed = site.previewPublication({ids:[row.id],versions:{[row.id]:row.revision}});
+    site.saveType({...model.value,allowedBlocks:[]},model.revision);
+    expect(() => site.publish(reviewed.options)).toThrow(/依赖已变化/);
+    expect(() => site.previewPublication({ids:[row.id],versions:{[row.id]:row.revision}})).toThrow(/不允许/);
     expect(()=>site.publish({ids:[row.id],versions:{[row.id]:row.revision}})).toThrow(/不允许/);expect(site.release()!.id).toBe(release);
     expect(site.store.get('entry',row.id)!.revision).toBe(working.revision);
   });

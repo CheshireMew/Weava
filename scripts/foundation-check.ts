@@ -1,4 +1,4 @@
-import { seedAuditRepairs, checkAuditRepairs } from './check-audit-repairs.ts';
+import { seedAuditRepairs, checkAuditRepairs, confirmPublication, checkVisitorPlayers } from './check-audit-repairs.ts';
 import { pathToFileURL } from 'node:url';
 import { checkMediaTransport } from './check-media-transport.ts';
 import { chromium } from 'playwright';
@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync, readFileSync, openSync, closeSync, symlinkSyn
 import { join, resolve } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { strict as assert } from 'node:assert';
-import { Site } from '@weava/core';
+import { Site, verifyProgram } from '@weava/core';
 import { entrySchema } from '@weava/contracts';
 import { checkAuthoring } from './check-authoring.ts';
 import { checkEditing } from './check-editing.ts';
@@ -29,9 +29,16 @@ import { checkArchitectureRepairs } from './check-architecture-repairs.ts';
 import { checkCohesion } from './check-cohesion.ts';
 
 const framework = resolve(import.meta.dirname, '..');
-const output = 'D:/Tools/cache/weava/foundation-' + Date.now();
-const root = join(output, 'site'), admin = join(output, 'admin');
+const output = resolve(process.env.WEAVA_TEST_OUTPUT || 'D:/Tools/cache/weava', 'foundation-' + Date.now());
 const production = process.argv.includes('--production');
+// The legacy upgrade test modifies its check module. Always build that case in its own directory.
+const reuse = production && !process.argv.includes('--upgrade') && process.env.WEAVA_TEST_PROGRAM;
+const program = reuse ? verifyProgram(resolve(reuse)).root : output;
+// Reused test programs supply the isolated server and worker. Always test the current editor.
+const root = join(output, 'site'), admin = join(output, 'admin');
+const videoNetwork = process.argv.includes('--video-network');
+if (videoNetwork && process.argv.some(flag => flag.startsWith('--') && !['--production', '--video-network'].includes(flag)))
+  throw new Error('联网播放器专项需要独立运行。');
 const mediaAudit = process.argv.includes('--audit-repairs') || process.argv.includes('--media-baseline');
 mkdirSync(output, { recursive: true });
 const sourcePaths = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: framework, encoding: 'utf8', windowsHide: true });
@@ -46,19 +53,34 @@ writeFileSync(join(output, 'source-state.json'), JSON.stringify(sourceState, nul
 const site = new Site(root), password = randomBytes(24).toString('hex');
 site.setOwner(password);
 site.saveType({ id: 'post', label: '文章', fields: [], pathPrefix: '/posts/', template: 'article' }, null);
-for (let i = 0; i < 33; i++) site.saveEntry(entrySchema.parse({ id: 'article-' + i, kind: 'content', title: 'Article ' + i,
+  site.saveTerm({id:'audit-secondary',kind:'category',label:'验收分类',slug:'audit'},null);
+  for (let i = 0; i < 33; i++) site.saveEntry(entrySchema.parse({ id: 'article-' + i, kind: 'content', title: 'Article ' + i,
   path: '/posts/' + i + '/', categories: ['写作'], status: 'published', document: { version: 1, format: 'markdown', source: '内容 ' + i } }), null);
 site.saveEntry(entrySchema.parse({ id: 'home', kind: 'page', title: '首页', path: '/', status: 'published',
   blocks: [{ id: 'body', type: 'text', props: { text: '页面独有搜索词' } }, { id: 'list', type: 'content-list', props: {} }] }), null);
 const settings = site.settings();
 site.saveSettings({ ...settings.value, name: '隔离验收站', navigation: [{ label: '首页', url: '/', children: [{ label: '子导航', url: '/posts/0/' }] }] }, settings.revision);
+if (videoNetwork) {
+  const current = site.settings();
+  site.saveSettings({ ...current.value, language: 'en-US' }, current.revision);
+  site.saveEntry(entrySchema.parse({
+    id: 'network-video', kind: 'content', type: 'post', path: '/network-video/',
+    title: 'Video playback', status: 'published',
+    document: { version: 1, format: 'markdown', source: [
+      'https://youtu.be/jNQXAC9IVRw',
+      'https://www.bilibili.com/video/BV1cv411y7uy',
+      'https://x.com/jack/status/20',
+      'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+    ].join('\n\n') },
+  }), null);
+}
 site.publish();
 const token = site.cliToken();
 if (process.argv.includes('--audit-repairs')) seedAuditRepairs(root);
 if (process.argv.includes('--extensions')) seedExtensions(root);
 if (process.argv.includes('--cms-finish')) seedCmsFinish(root);
 site.close();
-if (production) {
+if (production && !reuse) {
   const status = await new Promise<number | null>((resolve) => {
     const buildProcess = spawn(process.execPath, ['--import', 'tsx', join(framework, 'scripts/build.ts')], {
       cwd: framework, windowsHide: true, stdio: 'inherit', env: { ...process.env, WEAVA_BUILD_OUTPUT: output, WEAVA_SITE: root, ASTRO_TELEMETRY_DISABLED: '1' },
@@ -67,7 +89,7 @@ if (production) {
   assert.equal(status, 0, 'isolated production build failed');
   // External Node dependencies remain in the existing workspace; no install or copy is needed.
   if(!existsSync(join(output,'node_modules')))symlinkSync(join(framework, 'node_modules'), join(output, 'node_modules'), 'junction');
-} else await build({ root: join(framework, 'apps/admin'), configFile: join(framework, 'apps/admin/vite.config.ts'),
+} else if (!videoNetwork) await build({ root: join(framework, 'apps/admin'), configFile: join(framework, 'apps/admin/vite.config.ts'),
   cacheDir: join(output, 'vite-cache'), build: { outDir: admin, emptyOutDir: false } });
 const portServer = createServer();
 await new Promise<void>((resolve) => portServer.listen(0, '127.0.0.1', resolve));
@@ -76,15 +98,15 @@ await new Promise<void>((resolve) => portServer.close(() => resolve()));
 const origin = 'http://127.0.0.1:' + port;
 writeFileSync(join(root, 'site.json'), JSON.stringify({ version: 1, port }));
 const descriptor = openSync(join(output, 'server.log'), 'a');
-const server = spawn(process.execPath, production ? [...(mediaAudit ? ['--import', pathToFileURL(join(framework, 'scripts/media-io-observer.mjs')).href] : []), join(output, 'web/server/entry.mjs')] : [join(framework, 'node_modules/astro/bin/astro.mjs'), 'dev', '--port', String(port), '--host', '127.0.0.1'], {
+const server = spawn(process.execPath, production ? [...(mediaAudit ? ['--import', pathToFileURL(join(framework, 'scripts/media-io-observer.mjs')).href] : []), join(program, 'web/server/entry.mjs')] : [join(framework, 'node_modules/astro/bin/astro.mjs'), 'dev', '--port', String(port), '--host', '127.0.0.1'], {
   cwd: production ? framework : join(framework, 'apps/web'), windowsHide: true, stdio: ['ignore', descriptor, descriptor, ...(mediaAudit ? ['ipc' as const] : [])],
-  env: { ...process.env, WEAVA_SITE: root, WEAVA_FRAMEWORK: framework, WEAVA_ADMIN_DIST: admin,
+  env: { ...process.env, WEAVA_SITE: root, WEAVA_FRAMEWORK: framework, WEAVA_ADMIN_DIST: videoNetwork && reuse ? join(program, 'admin') : admin,
     PORT: String(port), HOST: '127.0.0.1', NODE_ENV: production ? 'production' : 'development',
-    WEAVA_SOURCE_WORKER: production ? '0' : '1', ...(production ? { WEAVA_WORKER: join(output, 'runtime/worker.mjs') } : {}),
+    WEAVA_SOURCE_WORKER: production ? '0' : '1', ...(production ? { WEAVA_WORKER: join(program, 'runtime/worker.mjs') } : {}),
     ASTRO_TELEMETRY_DISABLED: '1', TEMP: output, TMP: output },
 });
 closeSync(descriptor);
-const evidence: Record<string, any> = { output, root, port, source: production ? 'isolated production build including compiled worker' : 'current worktree; isolated Astro dev, freshly built admin; source worker' };
+const evidence: Record<string, any> = { output, root, port, program, source: production ? 'isolated production build including compiled worker' : 'current worktree; isolated Astro dev, freshly built admin; source worker' };
 async function api(action: string, value?: any) {
   const response = await fetch(origin + '/api/admin/v1/' + action, { method: value === undefined ? 'GET' : 'POST',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: value === undefined ? undefined : JSON.stringify(value) });
@@ -111,7 +133,7 @@ async function task(action: string, value: any) {
 }
 async function cli(args: string[], instance = root) {
   return new Promise<any>((resolve, reject) => {
-    const command = production ? [join(output, 'runtime/weava.mjs')] : ['--import', 'tsx', join(framework, 'packages/cli/src/index.ts')];
+    const command = production ? [join(program, 'runtime/weava.mjs')] : ['--import', 'tsx', join(framework, 'packages/cli/src/index.ts')];
     const child = spawn(process.execPath, [...command, '--site', instance, '--url', origin, ...args], {
       cwd: framework, windowsHide: true, env: { ...process.env, WEAVA_FRAMEWORK: framework }, stdio: ['ignore', 'pipe', 'pipe'],
     }); let stdout = '', stderr = '';
@@ -134,7 +156,11 @@ try {
   }
   assert(ready, 'isolated source server did not become ready');
   if (mediaAudit) evidence.mediaTransport = await checkMediaTransport(origin, root, server, process.argv.includes('--media-baseline'));
-  if (!process.argv.includes('--media-baseline')) {
+  if (videoNetwork) {
+    browser = await chromium.launch({ channel: 'chrome', headless: true });
+    inspectedPage = await browser.newPage();
+    evidence.players = await checkVisitorPlayers(inspectedPage, origin);
+  } else if (!process.argv.includes('--media-baseline')) {
   const response = await fetch(origin + '/api/v1/content?limit=1&page=2&type=post');
   assert.equal((await response.json() as any[]).length, 1); assert.equal(response.headers.get('X-Total-Count'), '33');
   const search = await (await fetch(origin + '/api/v1/search?q=' + encodeURIComponent('页面独有搜索词'))).json() as any[];
@@ -146,7 +172,7 @@ try {
   assert.equal(bad.status, 400); evidence.invalidBlockRejected = true;
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-  await context.request.post(origin + '/api/admin/v1/login', { data: { password } });
+  assert((await context.request.post(origin + '/api/admin/v1/login', { data: { username:'owner',password } })).ok());
   const page = await context.newPage(); page.setDefaultTimeout(15000); page.on('pageerror', (error) => errors.push(error.message));
   inspectedPage = page;
   await page.goto(origin + '/');
@@ -173,6 +199,7 @@ try {
   await page.getByRole('button', { name: '设置标签', exact: true }).click();
   await page.getByLabel('查找或新建标签').fill('浏览器标签');
   await page.getByRole('button', { name: '添加标签', exact: true }).click();
+  await page.getByRole('button',{name:'移除标签 浏览器标签',exact:true}).waitFor();
   await page.getByRole('button', { name: '关闭标签', exact: true }).click();
   await page.getByLabel('内容标题').fill('未发布的文章改稿');
   await page.getByText('已保存', { exact: true }).waitFor();
@@ -190,14 +217,15 @@ try {
   await page.locator('.publication-open').filter({ hasText: '未发布的文章改稿' }).click();
   await page.getByRole('button', { name: '发布', exact: true }).click();
   await page.getByRole('dialog', { name: '发布变更', exact: true }).waitFor();
-  await page.getByRole('button', { name: '确认发布', exact: true }).click();
-  await page.getByRole('dialog', { name: '发布变更', exact: true }).waitFor({ state: 'hidden', timeout: 30000 });
-  const html = await fetch(origin + '/posts/0/').then((response) => response.text());
-  assert(html.includes('未发布的文章改稿')); evidence.browserArticlePublication = true;
+  await confirmPublication(page,api);
+  await waitFor(async()=>{const response=await fetch(origin+'/posts/0/');return response.ok&&(await response.text()).includes('未发布的文章改稿');},'公开页面已更新');
+  evidence.browserArticlePublication=true;
   const tagged = await fetch(origin + '/api/v1/content?tag=' + encodeURIComponent('浏览器标签')).then((response) => response.json()) as any[];
   assert.equal(tagged.length, 1); assert.equal(tagged[0].id, 'article-0'); evidence.termPicker = true;
   await page.goto(origin + '/');
-  const parent = page.locator('#nav > .nav-branch'); await parent.hover();
+  const submenu = page.getByRole('button', { name: '展开子导航：首页', exact: true });
+  await submenu.click();
+  await page.getByRole('button', { name: '收起子导航：首页', exact: true }).waitFor();
   await page.getByRole('link', { name: '子导航', exact: true }).waitFor({ state: 'visible' });
   evidence.nestedNavigation = true;
   const exported = await api('export');

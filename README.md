@@ -155,6 +155,6 @@ powershell -NoProfile -File .\scripts\run.ps1 --site E:\WeavaSites\dev-site dev
 
 ## 许可证与第三方资源
 
-框架采用 **AGPL-3.0-only**，见 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。站点文章、来源媒体、统计和私有配置不属于本仓库的软件分发范围。
+框架采用 **AGPL-3.0-only**，见 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。站主的文章、上传文件、统计和私有配置不随源码分发。仓库附带 8 张默认封面照片和 16 张缩略图，[资源清单](apps/web/public/default-covers/sources.json)列出了作者、来源和许可信息。
 
 第三方依赖保留各自许可，见[依赖声明](docs/dependencies.json)。统计世界地图基于 [Natural Earth 公共领域国界数据](https://www.naturalearthdata.com/about/terms-of-use/)，用于后台地图；可选地区查询使用单独下载的 [DB-IP Lite](https://db-ip.com/db/lite.php) 数据，按 CC BY 4.0 保留署名。完整来源说明见 NOTICE。

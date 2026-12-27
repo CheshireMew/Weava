@@ -2,6 +2,7 @@ import type { APIContext } from 'astro';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { developmentNonces } from './static-assets.ts';
+import {playerOrigins} from '../../../packages/runtime-common/src/video-links.ts';
 const compress = promisify(gzip);
 export function responseHeaders(context: APIContext, response: Response, admin: boolean) {
   response.headers.set('X-Content-Type-Options', 'nosniff');
@@ -16,7 +17,7 @@ export function responseHeaders(context: APIContext, response: Response, admin: 
       : "'self'";
     response.headers.set(
       'Content-Security-Policy',
-      `default-src 'self'; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src ${connections}; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'`,
+      `default-src 'self'; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src ${connections}; frame-src 'self' ${Object.values(playerOrigins).join(' ')}; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'`,
     );
   } else if (!context.url.pathname.startsWith('/media/'))
     response.headers.set(

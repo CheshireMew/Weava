@@ -5,7 +5,8 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {usePublication} from '../apps/admin/src/usePublication.ts';
 import {api,submitJob,waitJob} from '../apps/admin/src/api.ts';
 import {refreshBackgroundTasks} from '../apps/admin/src/background-tasks.ts';
-vi.mock('../apps/admin/src/api.ts',async()=>({...await vi.importActual('../apps/admin/src/api.ts'),api:vi.fn(),submitJob:vi.fn(),waitJob:vi.fn()}));
+vi.mock('../apps/admin/src/admin-client.ts',async()=>({...await vi.importActual('../apps/admin/src/admin-client.ts'),api:vi.fn(),submitJob:vi.fn()}));
+vi.mock('../apps/admin/src/api.ts',async()=>({...await vi.importActual('../apps/admin/src/api.ts'),waitJob:vi.fn()}));
 let host:HTMLDivElement,root:ReturnType<typeof createRoot>,model:ReturnType<typeof usePublication>;
 const refresh=vi.fn(),error=vi.fn(),notify=vi.fn();
 function View(){model=usePublication(refresh,error,notify);return null;}

@@ -1,4 +1,6 @@
-import { afterEach, expect, it } from 'vitest';
+import { renderBlocks } from '@weava/core/render';
+import { validatePublicQuery } from '../packages/core/src/query.ts';
+import { afterEach, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { load } from 'cheerio';
@@ -223,4 +225,41 @@ it('deduplicates imported search observations, separates dimensions and returns 
   expect(group.suggestions.map(item => item.kind)).toEqual(expect.arrayContaining(['review-click-through', 'near-first-page', 'review-decline', 'review-query-overlap']));
   expect(report.maintenance[0].revision).toBe(published.entries[0].revisionId);
   expect(() => seoInsights(site, { end: 'invalid' })).toThrow('有效');
+});
+
+it('reuses the rendered body and stored validator without cloning hits, HEAD or known oversized bodies',async()=>{
+ const cache=new PublicResponseCache(),req=new Request('https://site.test/page');
+ const key=cache.key(req,'one',60),body='公开正文',page=new Response(body,{headers:{'content-type':'text/html'}});
+ const clone=vi.spyOn(Response.prototype,'clone');
+ try{
+  await cache.remember(key,page,Date.now(),body);
+  const tag=page.headers.get('etag');expect(tag).toBeTruthy();
+  const hit=cache.get(key)!;
+  expect(conditionalPublicResponse(new Request(req,{headers:{'if-none-match':tag!}}),hit).status).toBe(304);
+  expect(conditionalPublicResponse(new Request(req,{method:'HEAD'}),cache.get(key)!).body).toBeNull();
+  const large=new Response('untouched',{headers:{'content-type':'text/plain','content-length':'2000001'}});
+  await cache.remember(key,large);expect(large.bodyUsed).toBe(false);
+  expect(clone).not.toHaveBeenCalled();
+  const stream=new Response('large'.repeat(400001));
+  await cache.remember(cache.key(req,'two',60),stream);expect(stream.headers.has('ETag')).toBe(false);
+  expect(clone).toHaveBeenCalledTimes(1);expect(stream.bodyUsed).toBe(false);
+ }finally{clone.mockRestore();}
+});
+
+it('uses the same archive page and filter value for bounds, cards and canonical links', () => {
+  const entry = article('news', {kind:'page', source:{wordpressArchive:{contentType:'post',pageSize:1}},
+    blocks:[{id:'posts',type:'cards',props:{limit:1,filters:'show',contentType:'post'}}]});
+  const data = release([entry, ...['red','red','blue'].map((color, i) => article('post-'+i, {fields:{color}}))],
+    {types:[typeSchema.parse({id:'post',label:'Post',fields:[{key:'color',label:'Color',type:'text',filterable:true}]})]});
+  const request = (path:string) => {
+    const address = url(path);
+    validatePublicQuery(address.searchParams, data, entry.blocks);
+    validatePagePagination(entry, data, address);
+    return renderBlocks(entry.blocks, data, entry, {}, {url:address});
+  };
+  expect(() => request('/news/page/99/?page=1')).toThrow('分页不存在');
+  expect(request('/news/page/2/?page=99')).toContain('2 / 3');
+  expect(pageMetadata(entry,data,url('/news/page/2/?page=99')).canonical).toBe('https://example.test/news/page/2/');
+  expect(request('/news/?page=2&field.color=red&field.color=blue')).toContain('2 / 2');
+  expect(() => request('/news/?page=2&field.color=blue&field.color=red')).toThrow('分页不存在');
 });

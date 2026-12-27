@@ -1,6 +1,6 @@
 import { isUploadFormat,mediaUploadLimit } from '@weava/contracts';
 import {api} from './api.ts';
-import { ApiClientError } from '@weava/contracts/api-error';
+import { uploadRequest } from './upload-request.ts';
 import { adminApi } from '@weava/contracts/api';
 import { adminQueries } from './query-cache.ts';
 import { affectedQueries } from './query-effects.ts';
@@ -17,42 +17,12 @@ export async function uploadFile(
   options.signal?.throwIfAborted();
   if(file.size>maximum)throw new Error('附件大小需要在 '+maximum/1048576+' MB 以内。');
   onProgress('上传 0%');
-  const row = await new Promise<ReturnType<typeof adminApi.uploadMediaFile.response.parse>>(
-    (resolve, reject) => {
-      const request = new XMLHttpRequest();
-      if(options.signal?.aborted){reject(new Error('上传已取消，请重新选择或重试。'));return;}
-      const abort=()=>{request.abort();reject(new Error('上传已取消，请重新选择或重试。'));};
-      options.signal?.addEventListener('abort',abort,{once:true});
-      request.onloadend=()=>options.signal?.removeEventListener('abort',abort);
-      request.onabort=()=>reject(new Error('上传已取消，请重新选择或重试。'));
-      const query = new URLSearchParams({
-        name: file.name,
-        ...(options.groupId ? { groupId: options.groupId } : {}),
-      });
-      request.open('POST', `/api/admin/v1/media/file?${query}`);
-      request.setRequestHeader('Content-Type', 'application/octet-stream');
-      request.timeout = Math.min(3600000,Math.max(120000,Math.ceil(file.size/131072)*1000));
-      request.upload.onprogress = (event) =>
-        onProgress(event.loaded >= file.size
-          ? '正在保存原文件…'
-          : `上传 ${Math.round((event.loaded / file.size) * 100)}%`);
-      request.onerror = () => reject(new ApiClientError('上传连接中断，等待重试。', 0));
-      request.ontimeout = () => reject(new ApiClientError('上传超时，等待重试。', 0));
-      request.onload = () => {
-        try {
-          const value = JSON.parse(request.responseText);
-          if (request.status >= 400) {
-            if (request.status === 401) window.dispatchEvent(new Event('weava-session-expired'));
-            reject(new ApiClientError(value.error ?? '上传失败。', request.status));
-          } else resolve(adminApi.uploadMediaFile.response.parse(value));
-        } catch {
-          if (request.status === 401) window.dispatchEvent(new Event('weava-session-expired'));
-          reject(new ApiClientError('上传响应无效，请重试。', request.status >= 400 ? request.status : 502));
-        }
-      };
-      request.send(file);
-    },
-  );
+  const row = await uploadRequest(file, {
+    endpoint: adminApi.uploadMediaFile.path, response: adminApi.uploadMediaFile.response,
+    query: options.groupId ? {groupId: options.groupId} : undefined,
+    signal: options.signal, retry: true,
+    onProgress: (percent, saving) => onProgress(saving ? '正在保存原文件…' : '上传 ' + percent + '%'),
+  });
   adminQueries.invalidate(false, affectedQueries(['media', 'operations']));
   return row;
 }

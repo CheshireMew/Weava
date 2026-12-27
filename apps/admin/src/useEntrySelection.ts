@@ -5,7 +5,7 @@ import { recordEntryLocation } from './admin-location.ts';
 import { api } from './api.ts';
 import { drafts } from './draft-repository.ts';
 import { matchesDraft, type LocalDraft } from './local-drafts.ts';
-import { hasDraftContent } from './entry-draft-content.ts';
+import { editEntry, detachedDraft } from './entry-draft-content.ts';
 import type { useEntryDrafts } from './useEntryDrafts.ts';
 import type { useEntryConflict } from './useEntryConflict.ts';
 
@@ -35,8 +35,9 @@ export function useEntrySelection(
   function adopt(row: Revision<Entry>, checkpoint?: ReturnType<typeof session.checkpoint>) {
     if (checkpoint && !session.unchanged(checkpoint)) return false;
     const origin = recoveryOrigin.current;
-    if (origin?.record.id === row.id) {
+    if (origin && recovery.recoveryTarget.current === row.id) {
       recoveryOrigin.current = null;
+      recovery.recoveryTarget.current = null;
       void drafts()
         .discard(origin)
         .catch((error) => setDraftNotice(error.message));
@@ -57,29 +58,21 @@ export function useEntrySelection(
     setHistory(null);
     resetConflict();
     recoveryOrigin.current = null;
+    recovery.recoveryTarget.current = null;
   }
   function update(patch: Partial<Entry>) {
     setContentCheck(null);
     const old = session.record;
     if (!old) return;
-    const next = { ...old, value: { ...old.value, ...patch } };
-    if (!hasDraftContent(next) && !session.saving) {
-      session.adopt(next);
-      forgetDraft(next.id);
-    } else session.change(next);
+    session.change(editEntry(old,patch));
   }
-  async function recoverDraft(copy: LocalDraft) {
-    const local = structuredClone(copy.record),
+  async function recoverDraft(copy: LocalDraft, detached = false) {
+    const local = detached ? detachedDraft(copy.record) : structuredClone(copy.record),
       server = session.record;
-    const checkpoint = session.checkpoint(),
-      request = selection.current;
-    try {
-      await drafts().save(local);
-    } catch (error: any) {
-      setDraftNotice(error.message);
-    }
-    if (request !== selection.current || !session.unchanged(checkpoint)) return;
+    // Adopt the selected copy synchronously. The editor persists changes in
+    // session order and keeps the original until this draft is acknowledged.
     recoveryOrigin.current = copy;
+    recovery.recoveryTarget.current = local.id;
     if (!local.revision && !server) {
       session.adopt(null);
       session.change(local);
@@ -91,6 +84,11 @@ export function useEntrySelection(
     }
     setEditorEpoch((value) => value + 1);
     setRestoreLocal(null);
+    try {
+      await session.preserve();
+    } catch (error:any) {
+      setDraftNotice(error.message);
+    }
   }
   async function select(id: string, recordHistory = true) {
     const request = ++selection.current;
@@ -105,13 +103,15 @@ export function useEntrySelection(
         } catch (error: any) {
           if (error.status === 404) {
             const copies = await drafts().read(id),
-              local = copies.find((copy) => copy.record.revision === 0);
+              local = copies.find((copy) => copy.record.revision === 0) ?? copies[0];
             if (request !== selection.current) return;
             if (before !== session.record) continue;
             if (local) {
               session.adopt(null);
-              await recoverDraft(local);
-              if (recordHistory) recordEntryLocation(id);
+              await recoverDraft(local,!!local.record.revision);
+              if (request !== selection.current) return;
+              if (recordHistory) recordEntryLocation(session.record?.id ?? null);
+              if(local.record.revision) setDraftNotice('网站原文已不存在，已将浏览器副本恢复为独立草稿。');
               setRecoveryCopies(copies.filter((copy) => copy !== local));
               return;
             }

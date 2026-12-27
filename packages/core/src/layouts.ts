@@ -73,7 +73,7 @@ export function validateLayouts(catalog: Layout[]) {
     walk(layout, new Set());
   }
 }
-export function saveLayout(site: Site, value: Layout, revision: number | null) {
+export function saveLayout(site: Pick<Site, 'store' | 'validateBlocks'>, value: Layout, revision: number | null) {
   return site.store.raw.transaction(() => {
   const layout = layoutSchema.parse(value);
   site.validateBlocks(layout.blocks);

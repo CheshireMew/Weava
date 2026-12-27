@@ -5,7 +5,11 @@ import { FormattingToolbar, ToolbarOutlet } from './FormattingToolbar.tsx';
 import { MarkdownDialogs } from './MarkdownDialogs.tsx';
 import { fenceAt } from './markdown-text.ts';
 import { useMarkdownCommands } from './useMarkdownCommands.ts';
+import type { UploadAnchor } from './SourceCode.tsx';
 import { useMarkdownEditing } from './useMarkdownEditing.ts';
+import {markdownLink, markdownMedia} from '../../../../packages/runtime-common/src/writing-format.ts';
+import {markdownVideoAt, pasteMarkdownAddress} from './markdown.ts';
+import {VideoPlayer} from './VideoPlayer.tsx';
 const SourceCode = lazy(() => import('./SourceCode.tsx'));
 
 export function MarkdownEditor({
@@ -27,8 +31,8 @@ export function MarkdownEditor({
   onChange: (source: string) => void;
   onMode: () => void;
   onMedia: () => Promise<SelectedMedia | null>;
-  onDrop: (event: DragEvent<HTMLElement>, offset: number) => void;
-  onPaste?: (event: ClipboardEvent<HTMLElement>, offset: number) => void;
+  onDrop: (event: DragEvent<HTMLElement>, offset: number, anchor?: UploadAnchor) => void;
+  onPaste?: (event: ClipboardEvent<HTMLElement>, offset: number, anchor?: UploadAnchor) => void;
   target?: HTMLElement | null;
   compact: boolean;
   snippets: boolean;
@@ -38,6 +42,27 @@ export function MarkdownEditor({
   const editing = useMarkdownEditing(source, onChange);
   const commands = useMarkdownCommands(editing, { onMedia, onError, entryId });
   const { field, large, range } = editing;
+  const preview = markdownVideoAt(source, range.start);
+  function paste(event: ClipboardEvent<HTMLElement>, offset: number) {
+    onPaste?.(event, offset, field.current?.uploadAnchor);
+    if (event.defaultPrevented || event.clipboardData.files.length) return;
+    editing.flush();
+    const next = pasteMarkdownAddress(editing.source(), editing.capture(), event.clipboardData.getData('text/plain'));
+    if (!next) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (field.current?.pasteSnapshot) field.current.pasteSnapshot(next);
+    else editing.commit(next);
+  }
+  function toggleVideo() {
+    if (!preview) return;
+    editing.flush();
+    const current = markdownVideoAt(editing.source(), editing.capture().start);
+    if (!current || current.video.url !== preview.video.url || current.linked !== preview.linked) return;
+    const {video: {url}, caption, linked} = current;
+    const text = linked ? markdownMedia({kind: 'video', url, caption}) : markdownLink(caption || url, url);
+    editing.replace(text, current, text.length);
+  }
   const fence = fenceAt(source, range.start);
   const line = source.slice(
     range.start === 0 ? 0 : source.lastIndexOf('\n', range.start - 1) + 1,
@@ -69,7 +94,8 @@ export function MarkdownEditor({
           onLanguage={commands.language}
         />
       </ToolbarOutlet>
-      <div
+      <div className="markdown-workspace">
+      <div className="markdown-source"
         onKeyDownCapture={(event) => {
           if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
           const key = event.key.toLowerCase(),
@@ -102,8 +128,8 @@ export function MarkdownEditor({
               historyRevision={editing.historyRevision}
               onInput={(source, start, end) => editing.commit({ source, start, end }, false)}
               onSelection={editing.select}
-              onDrop={onDrop}
-              onPaste={onPaste}
+              onDrop={(event, offset) => onDrop(event, offset, field.current?.uploadAnchor)}
+              onPaste={paste}
             />
           </Suspense>
         ) : (
@@ -125,9 +151,17 @@ export function MarkdownEditor({
             }
             onDragOver={allowFileDrop}
             onDrop={(event) => onDrop(event, event.currentTarget.selectionStart)}
-            onPaste={(event) => onPaste?.(event, event.currentTarget.selectionStart)}
+            onPaste={(event) => paste(event, event.currentTarget.selectionStart)}
           />
         )}
+      </div>
+      {preview && <aside className="markdown-video" aria-label="视频预览">
+        {preview.linked
+          ? <button type="button" onClick={toggleVideo}>转为播放器</button>
+          : <VideoPlayer src={preview.video.url}>
+              <button type="button" onClick={toggleVideo}>转为普通链接</button>
+            </VideoPlayer>}
+      </aside>}
       </div>
       <MarkdownDialogs commands={commands} source={source} />
     </>

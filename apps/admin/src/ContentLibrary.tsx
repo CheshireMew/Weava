@@ -1,3 +1,4 @@
+import {UnsavedEntries} from './UnsavedEntries.tsx';
 import {Popover} from './Popover.tsx';
 import {Plus,Search} from 'lucide-react';
 import {isNoteType} from '@weava/contracts';
@@ -43,8 +44,8 @@ export function ContentLibrary({ model, showSavedViews = false }: {
   const label=notes?'笔记':selectedType?.value.label??(types.length>1?'内容':types[0]?.value.label??'文章');
   const createLabel=notes?'写笔记':'新建'+(selectedType?.value.label??(types.length===1?types[0].value.label:types.length>1?'内容':'文章'));
   const hasFilters = !!filter || visibility !== 'all' || !!libraryType || Object.values(fieldFilters).some(Boolean);
-  const sortControl = <select aria-label="内容排序" value={librarySort || state.types.find((row: any) => row.id === libraryType)?.value.admin?.sort || '-updatedAt'} onChange={event => { setLibrarySort(event.target.value); setLibraryPage(1); }}>
-    {Object.entries({ title: '标题升序', '-title': '标题降序', '-updatedAt': '最近修改', '-publishedAt': '最近发布', oldest: '最早发布' }).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+  const sortControl = <select aria-label="内容排序" value={librarySort === 'oldest' ? 'publishedAt' : librarySort === 'date' ? '-publishedAt' : librarySort || '-updatedAt'} onChange={event => { setLibrarySort(event.target.value); setLibraryPage(1); }}>
+    {Object.entries({ title: '标题升序', '-title': '标题降序', '-updatedAt': '最近修改', '-publishedAt': '最近发布', publishedAt: '最早发布', updatedAt: '最早修改', ...(librarySort==='relevance'?{relevance:'相关度'}:{}) }).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
   </select>;
 
   return (
@@ -91,9 +92,7 @@ export function ContentLibrary({ model, showSavedViews = false }: {
             status: status as any,
             visibility: visibility as any,
             fields: fieldFilters,
-            sort: (librarySort ||
-              state.types.find((row: any) => row.id === libraryType)?.value.admin?.sort ||
-              '-updatedAt') as any,
+            sort: librarySort as any,
           }}
           apply={(query) => {
             setFilter(query.query ?? '');
@@ -114,7 +113,8 @@ export function ContentLibrary({ model, showSavedViews = false }: {
           onError={setError}
         /></Popover>}
       </div>
-      <div className="entry-list without-selection" aria-busy={libraryLoading}>
+      <UnsavedEntries model={model} notes={notes}/>
+    <div className="entry-list without-selection" aria-busy={libraryLoading}>
         {model.libraryError && <div className="panel-state" role="alert"><p>内容列表未能载入。{model.libraryError}</p><button disabled={model.libraryRefreshing} onClick={() => void model.reloadLibrary().catch(() => {})}>重新读取内容</button></div>}
         {libraryLoading && (
           <LoadingState label="读取内容列表" />

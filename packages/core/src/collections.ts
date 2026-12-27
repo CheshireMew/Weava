@@ -1,3 +1,4 @@
+import { listPage, queryFields } from './list-options.ts';
 import type { Block, ContentQuery, PublishedEntry, Release } from '@weava/contracts';
 import { paginate, selectEntries } from './query.ts';
 import {compareContent, queryOrder} from './query-rules.ts';
@@ -46,9 +47,9 @@ export function collectionEntries(release: Release, props: Record<string, any> =
 }
 export function collectionPage(release: Release, block: Block, url: URL) {
   const p = block.props, fields = { ...p.fields };
-  for (const [key, value] of url.searchParams) if (key.startsWith('field.') && value && p.fields?.[key.slice(6)] === undefined) fields[key.slice(6)] = value;
-  const match = url.pathname.match(/\/page\/(\d+)\/$/);
-  const page = Number(url.searchParams.get('page') || match?.[1] || 1);
+  for (const [key, value] of Object.entries(queryFields(url.searchParams)))
+    if (p.fields?.[key] === undefined) fields[key] = value;
+  const page = listPage(url, undefined, 'page', true);
   const items = collectionEntries(release, { ...p, fields,
     query: url.searchParams.get('q') || p.query,
     category: url.searchParams.get('category') || p.category,

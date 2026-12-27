@@ -5,6 +5,7 @@
   "license": "AGPL-3.0-only",
   "exports": {
     ".": "./src/index.ts",
+    "./task-paths": "./src/task-paths.ts",
     "./api": "./src/admin-api.ts",
     "./api-client": "./src/api-client.ts",
     "./api-error": "./src/api-error.ts",

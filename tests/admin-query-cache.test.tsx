@@ -11,7 +11,14 @@ vi.mock('../apps/admin/src/api.ts', () => { const request = vi.fn(); return { ap
 const pending = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
 it('revalidates authored data on job completion rather than merely queueing work',async()=>{
  const {adminApi}=await import('../packages/contracts/src/admin-api.ts');const {submissionDomains}=await import('../apps/admin/src/query-effects.ts');
- for(const [operation,definition] of Object.entries(adminApi))if(definition.status===202&&operation!=='updateGeo')expect(submissionDomains(definition.path,{}),definition.path).toEqual(['operations']);
+ const { taskPaths } = await import('@weava/contracts/task-paths');
+ const jobs = Object.entries(adminApi).filter(([operation, definition]) =>
+   definition.status === 202 && operation !== 'updateGeo');
+ expect(Object.fromEntries(jobs.map(([name, definition]) => [name, definition.path]))).toEqual(taskPaths);
+ for (const [, definition] of jobs) {
+   expect(definition).toMatchObject({method: 'POST', task: true});
+   expect(submissionDomains(definition.path, {}), definition.path).toEqual(['operations']);
+ }
  expect(submissionDomains('analytics/geo',{})).toEqual(['analytics']);
  const cache=new QueryCache(),content=vi.fn(async()=>({saved:true}));await cache.read('content',content);
  const end=cache.beginWrite(key=>key==='operations');end(key=>key==='operations');await cache.read('content',content);expect(content).toHaveBeenCalledTimes(1);

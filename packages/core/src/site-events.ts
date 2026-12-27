@@ -20,7 +20,7 @@ export function registerEventConsumer(db:Database.Database,id:string,after:numbe
 }
 interface Consumer {id:string;cursor:number;types:string;token:string|null;until:number;batch_to:number;attempts:number;retry_at:number;error:string}
 function consumer(db:Database.Database,id:string){const row=db.prepare('SELECT * FROM event_consumers WHERE id=?').get(id) as Consumer|undefined;if(!row)throw new WeavaError('事件消费方不存在。',404);return row;}
-export function eventConsumers(db:Database.Database){return (db.prepare('SELECT * FROM event_consumers ORDER BY id').all() as Consumer[]).map(row=>({id:row.id,cursor:row.cursor,types:JSON.parse(row.types) as string[],attempts:row.attempts,retryAt:row.retry_at,leaseUntil:row.until,error:row.error,failed:row.attempts>=10}));}
+export function eventConsumers(db:Database.Database,clock=Date.now()){return (db.prepare('SELECT * FROM event_consumers ORDER BY id').all() as Consumer[]).map(row=>({id:row.id,cursor:row.cursor,types:JSON.parse(row.types) as string[],attempts:row.attempts,retryAt:row.retry_at,leaseUntil:row.until,error:row.error,failed:row.attempts>=10&&(!row.token||row.until<=clock)}));}
 export function claimSiteEvents(db:Database.Database,id:string,clock=Date.now()){
   return db.transaction(()=>{
     const row=consumer(db,id);
@@ -37,7 +37,7 @@ export function claimSiteEvents(db:Database.Database,id:string,clock=Date.now())
 export function finishSiteEvents(db:Database.Database,id:string,token:string,error?:string,clock=Date.now()){
   return db.transaction(()=>{
     const row=consumer(db,id);
-    if(row.token!==token||!token||row.until<clock)throw new WeavaError('事件租约已过期或已被其它调用接手，请重新读取。',409);
+    if(row.token!==token||!token||row.until<=clock)throw new WeavaError('事件租约已过期或已被其它调用接手，请重新读取。',409);
     if(error)db.prepare('UPDATE event_consumers SET token=NULL,until=0,retry_at=?,error=? WHERE id=?').run(clock+Math.min(3600000,1000*2**row.attempts),error.slice(0,2000),id);
     else db.prepare("UPDATE event_consumers SET cursor=batch_to,token=NULL,until=0,attempts=0,retry_at=0,error='' WHERE id=?").run(id);
     return {id,cursor:error?row.cursor:row.batch_to};

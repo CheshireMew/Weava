@@ -1,12 +1,12 @@
-import {siteText} from '@weava/contracts';
 import { load } from 'cheerio';
-import { WeavaError, schemaTypes, type Entry, type Release, type Seo } from '@weava/contracts';
+import { siteText, WeavaError, schemaTypes, type Entry, type Release, type Seo } from '@weava/contracts';
 import { escape as e } from './documents.ts';
-import { wordpressArchivePage, wordpressPagePath } from './wordpress-archives.ts';
+import { canonicalLocation } from './seo-canonical.ts';
+import { metadataGraph } from './seo-graph.ts';
+import { evidenceCurrent, validDate, webUrl } from './seo-values.ts';
+export { evidenceCurrent, validDate, webUrl } from './seo-values.ts';
 import { queryEntries } from './query.ts';
 import { contentCover } from './entry-cover.ts';
-import { publicPagination } from './public-pagination.ts';
-import { documentNavigation } from './editorial.ts';
 import {publishedSource} from './release-reader.ts';
 
 export interface PageMetadata {
@@ -18,18 +18,6 @@ export interface PageMetadata {
   sources?: { title: string; description: string; image: string };
 }
 export type MetadataContribution = Partial<Seo> & { schema?: Record<string, any>[] };
-export function validDate(value: string) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-}
-export function webUrl(value: string, base: string) {
-  const url = new URL(value, base);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new WeavaError('网址需要使用 HTTP 或 HTTPS。');
-  return url.href;
-}
-export function evidenceCurrent(item: NonNullable<Entry['evidence']>[number], at = new Date().toISOString()) {
-  return item.status === 'verified' && !!item.url && !!item.verifiedAt && validDate(item.verifiedAt) && item.verifiedAt <= at.slice(0, 10) &&
-    (!item.validUntil || Date.parse(item.validUntil + 'T23:59:59.999Z') >= Date.parse(at));
-}
 export function validateSeo(entry: Entry, domain: string) {
   for (const value of [entry.seo?.canonical, entry.seo?.image, entry.seo?.authorUrl]) if (value) webUrl(value, domain);
   const ids = new Set<string>();
@@ -72,34 +60,7 @@ export function pageMetadata(entry: Entry | undefined, release: Release, url: UR
     page: '1' };
   const expand = (template: string) => template.replace(/\{(title|description|siteName|type|author|page)\}/g, (_match, key: string) => variables[key]).replace(/\s+/g, ' ').trim();
   let description = seo.description ?? contentDescription;
-  const lists = publicPagination(entry, release), pageKeys = new Set(lists.map(list => list.key));
-  const canonicalUrl = new URL(webUrl(seo.canonical || entry?.path || url.pathname, base));
-  const pagination: Record<string, number> = {};
-  let filtered = url.pathname === '/search/';
-  for (const [key, value] of url.searchParams) {
-    if (pageKeys.has(key)) {
-      const page = /^\d+$/.test(value) && url.searchParams.getAll(key).length === 1 ? Number(value) : NaN;
-      if (Number.isSafeInteger(page) && page > 1) { canonicalUrl.searchParams.set(key, String(page)); pagination[key] = page; }
-      else if (page !== 1) filtered = true;
-    } else if (!/^(utm_|gclid$|fbclid$|msclkid$)/i.test(key)) filtered = true;
-  }
-  const wordpressPage = wordpressArchivePage(entry, url);
-  if (wordpressPage !== null) {
-    canonicalUrl.pathname = wordpressPagePath(entry!.path, wordpressPage);
-    canonicalUrl.searchParams.delete('page');
-    if (wordpressPage > 1) pagination.page = wordpressPage;
-  }
-  if (!seo.canonical && lists.some(list => list.block?.type === 'collection')) {
-    const pathPage = /^(.*\/)page\/([1-9]\d*)\/$/.exec(entry!.path);
-    const value = url.searchParams.get('page') ?? pathPage?.[2] ?? '1';
-    const page = /^[1-9]\d*$/.test(value) ? Number(value) : 1;
-    canonicalUrl.pathname = wordpressPagePath(pathPage?.[1] ?? entry!.path, page);
-    canonicalUrl.searchParams.delete('page');
-    if (page > 1) pagination.page = page; else delete pagination.page;
-  }
-  canonicalUrl.hash = '';
-  canonicalUrl.searchParams.sort();
-  const canonical = canonicalUrl.href;
+  const {canonical, pagination, filtered, wordpressPage} = canonicalLocation(entry, release, url, seo.canonical);
   variables.page = String(Math.max(1, ...Object.values(pagination)));
   const templateDescription = entry && seo.description === undefined && templates.description ? expand(templates.description) : '';
   if (templateDescription) description = templateDescription;
@@ -115,43 +76,9 @@ export function pageMetadata(entry: Entry | undefined, release: Release, url: UR
   const pageImage = seo.image || cover;
   const image = pageImage || settings.seo?.image || settings.logo || '';
   const imageUrl = image ? webUrl(image, base) : '';
-  const type = seo.schemaType || release.types.find((type) => type.id === entry?.type)?.schemaType || (entry?.kind === 'content' && entry.type === 'post' ? 'Article' : 'WebPage');
-  const article = ['Article', 'TechArticle'].includes(type);
-  const graph: Record<string, any>[] = [{ '@type': 'WebSite', '@id': base + '/#website', name: settings.name, url: base + '/', inLanguage: settings.language }];
-  const publisher = settings.seo?.publisherType ? { '@type': settings.seo.publisherType, '@id': base + '/#publisher', name: settings.seo.publisherName || settings.name,
-    url: webUrl(settings.seo.publisherUrl || '/', base), ...(settings.logo ? { image: webUrl(settings.logo, base) } : {}), ...(settings.seo.sameAs?.length ? { sameAs: settings.seo.sameAs.map((value) => webUrl(value, base)) } : {}) } : undefined;
-  if (publisher) graph.push(publisher);
-  const main: Record<string, any> = { '@type': type, '@id': canonical + '#content', name: socialTitle, url: canonical, description, inLanguage: settings.language,
-    isPartOf: { '@id': base + '/#website' }, ...(pageImage ? { image: imageUrl } : {}), ...(publisher ? { publisher: { '@id': publisher['@id'] } } : {}) };
-  if (article) Object.assign(main, { headline: socialTitle, datePublished: entry?.publishedAt, dateModified: (entry as any)?.modifiedAt ?? entry?.updatedAt,
-    ...(entry?.author ? { author: { '@type': seo.authorType || 'Person', name: entry.author, ...(seo.authorUrl ? { url: webUrl(seo.authorUrl, base) } : {}), ...(entry.seo?.authorBio?.trim() ? { description: entry.seo.authorBio.trim() } : {}) } } : publisher ? { author: { '@id': publisher['@id'] } } : {}) });
-  const citations = entry?.evidence?.filter((item) => evidenceCurrent(item)).map((item) => ({ '@type': 'CreativeWork', name: item.title || item.claim, url: webUrl(item.url, base), dateModified: item.verifiedAt }));
-  if (citations?.length) main.citation = citations;
-  graph.push(main);
-  const navigation = entry?.documentation ? documentNavigation(entry, release) : null;
-  if (navigation?.breadcrumbs.length) graph.push({ '@type': 'BreadcrumbList', '@id': canonical + '#breadcrumbs',
-    itemListElement: [...navigation.breadcrumbs, entry!].map((item, index) => ({ '@type': 'ListItem', position: index + 1,
-      name: item.title, item: webUrl(item.path, base) })) });
-  for (const node of options.contribution?.schema ?? []) {
-    if (!node || typeof node !== 'object' || !node['@type']) continue;
-    const existing = graph.findIndex((item) => node['@id'] ? item['@id'] === node['@id'] : item['@type'] === node['@type'] && item.url === node.url);
-    if (existing < 0) graph.push(node); else graph[existing] = { ...node, ...graph[existing] };
-  }
-  if (options.html&&(/\bdata-weava-faq\b/i.test(options.html)||options.media&&entry&&!hidden&&/<video\b/i.test(options.html))) {
-    const $ = load(options.html), questions: Record<string, any>[] = [];
-    $('[data-weava-faq] details').each((_index, element) => {
-      const question = $(element).children('summary').first().text().trim(), answer = $(element).children('div').text().trim();
-      if (question && answer) questions.push({ '@type': 'Question', name: question, acceptedAnswer: { '@type': 'Answer', text: answer } });
-    });
-    if (questions.length) graph.push({ '@type': 'FAQPage', '@id': canonical + '#faq', mainEntity: questions });
-    if (options.media && entry && !hidden) $('video[src]').each((index, node) => {
-      const video=$(node), poster=video.attr('poster')||image;
-      if (!poster) return;
-      graph.push({'@type':'VideoObject','@id':canonical+'#video-'+index,name:socialTitle,
-        description:description||socialTitle,thumbnailUrl:webUrl(poster,base),contentUrl:webUrl(video.attr('src')!,base),
-        ...(entry.publishedAt?{uploadDate:entry.publishedAt}:{})});
-    });
-  }
+  const {graph, article} = metadataGraph({
+    entry, release, seo, base, canonical, socialTitle, description, image, imageUrl, pageImage, hidden, options,
+  });
   const templateTitle = entry && !seo.title && templates.title ? expand(templates.title) : '';
   let title = seo.documentTitle || templateTitle || (socialTitle === settings.name ? socialTitle : `${socialTitle} · ${settings.name}`);
   if (wordpressPage && wordpressPage > 1) {

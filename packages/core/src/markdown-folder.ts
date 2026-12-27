@@ -9,7 +9,7 @@ import {digestFile} from './file-io.ts';
 import {mediaReferencesIn} from './media-references.ts';
 import {renderDocument} from './documents.ts';
 import {renderBlocks} from './render.ts';
-import {exportSite,importSite,importRevisions,type SiteExchange} from './exchange.ts';
+import {exportSite,importSite,importRevisions,type SiteExchange, type ImportSite, type MediaImportSite} from './exchange.ts';
 import {replaceMediaUrls} from './media-replacement.ts';
 import { prepareMedia, validateMediaFile } from './media-files.ts';
 import { queueMediaOptimization } from './media-optimization.ts';
@@ -45,11 +45,11 @@ function portable<T>(value:T,media:{url:string;file:string}[],domain:string,toFo
   for(const item of media)current=replaceMediaUrls(current,toFolder?item.url:'../'+item.file,toFolder?'../'+item.file:item.url,domain).value;
   return current;
 }
-export function exportMarkdownFolder(site:Site,output:string,budgetBytes=1024*1024*1024){
+export function exportMarkdownFolder(site:Pick<Site, 'blockRenderers' | 'root' | 'settings' | 'store' | 'terms'>,output:string,budgetBytes=1024*1024*1024){
   const root=resolve(output);
   if(pathWithin(site.root,root))throw new WeavaError('导出目录必须位于站点之外。');
   if(existsSync(root)&&readdirSync(root).length)throw new WeavaError('请使用新的或空的导出目录，未覆盖现有文件。');
-  const exchange=exportSite(site),references=mediaReferencesIn(exchange),media=[...references].sort().map(url=>{const file=url.slice(1),path=localFile(site.root,inside(site.root,file));return {url,file,path,hash:digestFile(path),bytes:lstatSync(path).size};});
+  const exchange=exportSite(site),references=mediaReferencesIn(exchange,exchange.settings.domain),media=[...references].sort().map(url=>{const file=url.slice(1),path=localFile(site.root,inside(site.root,file));return {url,file,path,hash:digestFile(path),bytes:lstatSync(path).size};});
   const originals=exchange.entries as Entry[],release:Release={id:'markdown-export',createdAt:new Date().toISOString(),label:'Markdown',settings:exchange.settings,types:exchange.types,terms:exchange.terms,layouts:exchange.layouts,entries:originals.map(entry=>({...entry,html:renderDocument(entry.document),revisionId:site.store.get('entry',entry.id)!.revision,modifiedAt:entry.updatedAt??''}))};
   const documents=originals.map(entry=>{const body=entry.blocks.length?renderBlocks(entry.blocks,release,entry,site.blockRenderers):entry.document.format==='markdown'?entry.document.source:renderDocument(entry.document);return {file:'entry-'+digest(entry.id).slice(0,24)+'.md',source:markdownFile(portable(entry,media,exchange.settings.domain,true),portable(body,media,exchange.settings.domain,true))};});
   const bytes=media.reduce((sum,item)=>sum+item.bytes,0)+documents.reduce((sum,item)=>sum+Buffer.byteLength(item.source),0);
@@ -65,7 +65,7 @@ export function exportMarkdownFolder(site:Site,output:string,budgetBytes=1024*10
 }
 export interface FolderOptions {type?:string;merge?:boolean;settings?:boolean;review?:string;budgetBytes?:number}
 interface SelectedMarkdown {name:string;file:string}
-function planFolder(site:Site,input:string,options:FolderOptions,selected?:SelectedMarkdown){
+function planFolder(site:Pick<Site, 'settings' | 'store'>,input:string,options:FolderOptions,selected?:SelectedMarkdown){
   const root=resolve(input);
   const paths=selected?[inside(root,selected.name)]:filesIn(root);
   if(!paths.length)throw new WeavaError('目录里没有 Markdown 文件。');
@@ -124,11 +124,11 @@ function planFolder(site:Site,input:string,options:FolderOptions,selected?:Selec
   const review=digest({files:records.map(item=>[relative(root,item.path),item.hash]),manifest,attachments:[...attachments.values()],revisions,mode,settings:!!options.settings,type:options.type});
   return {root,exchange,attachments:[...attachments.values()],bytes,revisions,mode,review,entries:entries.map(entry=>({id:entry.id,title:entry.title,path:entry.path}))};
 }
-export function previewMarkdownFolder(site:Site,input:string,options:FolderOptions={}){
+export function previewMarkdownFolder(site:ImportSite,input:string,options:FolderOptions={}){
   const plan=planFolder(site,input,options);const result=importSite(site,plan.exchange,{dryRun:true,mode:plan.mode,revisions:plan.revisions});
   return {review:plan.review,entries:plan.entries,media:plan.attachments.length,bytes:plan.bytes,result};
 }
-export async function importMarkdownFolder(site:Site,input:string,options:FolderOptions,committed?:(result:any)=>void){
+export async function importMarkdownFolder(site:MediaImportSite,input:string,options:FolderOptions,committed?:(result:any)=>void){
   const plan=planFolder(site,input,options);
   if(!options.review||options.review!==plan.review)throw new WeavaError('目录、选项或站点已变化，请重新预检。',409);
   importSite(site,plan.exchange,{dryRun:true,mode:plan.mode,revisions:plan.revisions});
@@ -147,7 +147,7 @@ export async function importMarkdownFolder(site:Site,input:string,options:Folder
     return report;
   }).immediate();
 }
-export function importSelectedMarkdown(site:Site,selected:SelectedMarkdown,options:{mode?:'create'|'merge';dryRun?:boolean;markdownReview?:string},committed?:(result:any)=>void){
+export function importSelectedMarkdown(site:ImportSite,selected:SelectedMarkdown,options:{mode?:'create'|'merge';dryRun?:boolean;markdownReview?:string},committed?:(result:any)=>void){
   const plan=planFolder(site,join(site.root,'imports'),{merge:options.mode==='merge'},selected);
   const describe=(result:ReturnType<typeof importSite>)=>({...result,markdownReview:plan.review,entry:plan.entries[0]});
   if(options.dryRun)return describe(importSite(site,plan.exchange,{dryRun:true,mode:plan.mode,revisions:plan.revisions}));

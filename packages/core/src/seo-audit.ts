@@ -10,7 +10,8 @@ import { siteRoutes } from './site-routes.ts';
 import type { Site } from './site.ts';
 export type { SeoAudit, SeoAuditOptions, SeoDuplicateGroup, SeoFinding } from './seo-audit-models.ts';
 export { fetchAuditResponses } from './seo-crawl.ts';
-export function auditBasis(site: Site, target: SeoAudit['target']) {
+type AuditSite = Pick<Site, 'root' | 'store'>;
+export function auditBasis(site: AuditSite, target: SeoAudit['target']) {
   const folder = join(site.root, 'extensions'),
     code: [string, string][] = [];
   const visit = (path: string, prefix = '') => {
@@ -80,7 +81,7 @@ export async function auditRelease(release: Release, options: SeoAuditOptions = 
     ...(options.crawl ? { crawl: options.crawl } : {}),
   };
 }
-export function storeAudit(site: Site, report: SeoAudit) {
+export function storeAudit(site: Pick<Site, 'store'>, report: SeoAudit) {
   const existing = site.store.get('seo-audit', report.id);
   return existing ?? site.store.put('seo-audit', report.id, report, null, '网站检查');
 }
@@ -98,7 +99,7 @@ export function compactAudit(report: SeoAudit): SeoAudit {
   });
   return { ...report, findings, duplicateGroups: [...groups.values()] };
 }
-export function auditStatus(site: Site, report: SeoAudit, basis = auditBasis(site, report.target)) {
+export function auditStatus(site: AuditSite, report: SeoAudit, basis = auditBasis(site, report.target)) {
   return {
     ...compactAudit(report),
     stale:
@@ -108,7 +109,7 @@ export function auditStatus(site: Site, report: SeoAudit, basis = auditBasis(sit
   };
 }
 
-export function seoAudits(site: Site) {
+export function seoAudits(site: AuditSite) {
   const bases = new Map<SeoAudit['target'], string>();
   return site.store
     .list('seo-audit')

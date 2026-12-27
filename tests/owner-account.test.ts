@@ -10,6 +10,30 @@ const base=(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests')+'/owner
 const password='owner-password-for-test';
 function create(name:string){const site=new Site(join(base,name));site.setOwner(password);return site;}
 
+it('keeps session checks readable while publication holds the writer and catches up last seen later',async()=>{
+  const site=create('session-busy');
+  const writer=new Database(join(site.root,'weava.sqlite'),{fileMustExist:true});
+  try {
+    const token=await site.login(password);
+    const db=site.store.raw;
+    db.pragma('busy_timeout=0');
+    const seen=()=>db.prepare('SELECT last_seen FROM owner_sessions').pluck().get() as number;
+    for (const previous of [seen(),1]) {
+      db.prepare('UPDATE owner_sessions SET last_seen=?').run(previous);
+      writer.exec('BEGIN IMMEDIATE');
+      try {
+        expect(site.authenticate(token)).toBe(true);
+        expect(site.authenticate('unknown')).toBe(false);
+        expect(seen()).toBe(previous);
+      } finally { writer.exec('ROLLBACK'); }
+    }
+    expect(site.authenticate(token)).toBe(true);
+    expect(seen()).toBeGreaterThan(1);
+    site.logout(token);
+    expect(site.authenticate(token)).toBe(false);
+  } finally { writer.close();site.close(); }
+});
+
 it('verifies RFC 6238 six-digit codes and the bounded clock window',()=>{
   const secret='GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
   expect(totpCode(secret,1)).toBe('287082');

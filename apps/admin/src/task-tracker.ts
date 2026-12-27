@@ -1,4 +1,4 @@
-import { api, submitJob, ApiError } from './api.ts';
+import { api, submitJob, ApiError } from './admin-client.ts';
 import { adminQueries } from './query-cache.ts';
 import { affectedQueries, jobDomains } from './query-effects.ts';
 import { connectionOnline } from './connection-recovery.ts';

@@ -6,7 +6,10 @@ import {maintenanceReferences} from './maintenance-reference-cache.ts';
 import {mediaFile, mediaIdentity} from './paths.ts';
 import type {Site} from './site.ts';
 
-function deletionPlan(site: Site, id: string, references?: Set<string>) {
+type MediaDeletionSite = Pick<Site, 'root' | 'store'>;
+
+
+function deletionPlan(site: MediaDeletionSite, id: string, references?: Set<string>) {
   const row = site.store.get('media', id);
   if (!row) throw new WeavaError('媒体不存在。', 404);
   const db = site.store.raw;
@@ -29,12 +32,12 @@ function deletionPlan(site: Site, id: string, references?: Set<string>) {
   return {row, owned, variants, blocked};
 }
 
-export function previewMediaDeletion(site: Site, id: string) {
+export function previewMediaDeletion(site: MediaDeletionSite, id: string) {
   const {blocked} = deletionPlan(site, id);
   return {blocked};
 }
 
-const stagingRoot = (site: Site) => join(site.root, 'uploads', 'media-deletions');
+const stagingRoot = (site: Pick<Site, 'root'>) => join(site.root, 'uploads', 'media-deletions');
 const receipt = (token: string) => 'media-delete:' + token;
 
 function checkDirectory(path: string) {
@@ -42,7 +45,7 @@ function checkDirectory(path: string) {
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new WeavaError('媒体删除暂存目录无效。', 409);
 }
 
-function finishDeletion(site: Site, token: string) {
+function finishDeletion(site: MediaDeletionSite, token: string) {
   const folder = join(stagingRoot(site), token);
   checkDirectory(folder);
   const manifest = join(folder, 'paths.json');
@@ -75,7 +78,7 @@ function finishDeletion(site: Site, token: string) {
 }
 
 /** Resolve interrupted operations using the receipt written in the same transaction as the media deletion. */
-export function recoverMediaDeletions(site: Site) {
+export function recoverMediaDeletions(site: MediaDeletionSite) {
   const root = stagingRoot(site);
   if (!existsSync(root)) return;
   checkDirectory(join(site.root, 'uploads'));
@@ -92,7 +95,7 @@ export function recoverMediaDeletions(site: Site) {
   }).immediate();
 }
 
-export function deleteMedia(site: Site, id: string, revision: number) {
+export function deleteMedia(site: MediaDeletionSite, id: string, revision: number) {
   recoverMediaDeletions(site);
   const db = site.store.raw, token = uuid(), folder = join(stagingRoot(site), token);
   // History parsing and cache updates can take seconds. Prepare without owning

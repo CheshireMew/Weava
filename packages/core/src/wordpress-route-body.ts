@@ -9,7 +9,7 @@ type Record = ReturnType<Site['store']['get']>;
 
 /** Existing authored bodies can only be replaced while their import baseline still matches. */
 export function prepareWordPressRouteBody(
-  site: Site,
+  site: Pick<Site, 'entryStore' | 'store'>,
   route: WordPressRoute,
   context: {
     id: string;

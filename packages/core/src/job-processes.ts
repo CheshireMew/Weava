@@ -46,7 +46,7 @@ export class JobProcesses {
       env: { ...process.env, WEAVA_SITE: this.site.root },
     });
     this.children.set(job.id, child);
-    if (child.pid) this.site.updateJob(job.id, { workerPid: child.pid });
+    // The supervisor claims its own PID before starting the execution thread.
     const log = createWriteStream(join(this.site.root, 'logs', job.id + '.log'), { flags: 'a' });
     let bytes = 0,
       truncated = false;

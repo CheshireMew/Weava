@@ -80,12 +80,6 @@ export function selectDefaultProgram(framework: string, output: string) {
   });
   return checked;
 }
-export {
-  checkProgramUpgrade,
-  applyProgramUpgrade,
-  recoverProgramUpgrade,
-  type UpgradePlan,
-} from './legacy-program-upgrade.ts';
 /** Read display metadata; startup and upgrades perform full program verification. */
 export function programStatus(siteRoot: string) {
   const root = resolve(siteRoot),

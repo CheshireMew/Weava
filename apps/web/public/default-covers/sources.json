@@ -8,56 +8,88 @@
       "author": "Paul Jarvis",
       "source": "https://unsplash.com/photos/6J--NXulQCs",
       "download": "https://picsum.photos/id/10/1200/675.webp",
-      "bytes": 97854
+      "bytes": 97854,
+      "thumbnails": [
+        "thumbs/picsum-10-240.webp",
+        "thumbs/picsum-10-480.webp"
+      ]
     },
     {
       "file": "picsum-11.webp",
       "author": "Paul Jarvis",
       "source": "https://unsplash.com/photos/Cm7oKel-X2Q",
       "download": "https://picsum.photos/id/11/1200/675.webp",
-      "bytes": 54078
+      "bytes": 54078,
+      "thumbnails": [
+        "thumbs/picsum-11-240.webp",
+        "thumbs/picsum-11-480.webp"
+      ]
     },
     {
       "file": "picsum-12.webp",
       "author": "Paul Jarvis",
       "source": "https://unsplash.com/photos/I_9ILwtsl_k",
       "download": "https://picsum.photos/id/12/1200/675.webp",
-      "bytes": 63212
+      "bytes": 63212,
+      "thumbnails": [
+        "thumbs/picsum-12-240.webp",
+        "thumbs/picsum-12-480.webp"
+      ]
     },
     {
       "file": "picsum-15.webp",
       "author": "Paul Jarvis",
       "source": "https://unsplash.com/photos/NYDo21ssGao",
       "download": "https://picsum.photos/id/15/1200/675.webp",
-      "bytes": 150154
+      "bytes": 150154,
+      "thumbnails": [
+        "thumbs/picsum-15-240.webp",
+        "thumbs/picsum-15-480.webp"
+      ]
     },
     {
       "file": "picsum-16.webp",
       "author": "Paul Jarvis",
       "source": "https://unsplash.com/photos/gkT4FfgHO5o",
       "download": "https://picsum.photos/id/16/1200/675.webp",
-      "bytes": 85638
+      "bytes": 85638,
+      "thumbnails": [
+        "thumbs/picsum-16-240.webp",
+        "thumbs/picsum-16-480.webp"
+      ]
     },
     {
       "file": "picsum-17.webp",
       "author": "Paul Jarvis",
       "source": "https://unsplash.com/photos/Ven2CV8IJ5A",
       "download": "https://picsum.photos/id/17/1200/675.webp",
-      "bytes": 207770
+      "bytes": 207770,
+      "thumbnails": [
+        "thumbs/picsum-17-240.webp",
+        "thumbs/picsum-17-480.webp"
+      ]
     },
     {
       "file": "picsum-18.webp",
       "author": "Paul Jarvis",
       "source": "https://unsplash.com/photos/Ps2n0rShqaM",
       "download": "https://picsum.photos/id/18/1200/675.webp",
-      "bytes": 60220
+      "bytes": 60220,
+      "thumbnails": [
+        "thumbs/picsum-18-240.webp",
+        "thumbs/picsum-18-480.webp"
+      ]
     },
     {
       "file": "picsum-19.webp",
       "author": "Paul Jarvis",
       "source": "https://unsplash.com/photos/P7Lh0usGcuk",
       "download": "https://picsum.photos/id/19/1200/675.webp",
-      "bytes": 101822
+      "bytes": 101822,
+      "thumbnails": [
+        "thumbs/picsum-19-240.webp",
+        "thumbs/picsum-19-480.webp"
+      ]
     }
   ]
 }

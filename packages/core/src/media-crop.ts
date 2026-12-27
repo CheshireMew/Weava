@@ -1,3 +1,4 @@
+import {directWrite,type CommitWrite} from './job-receipts.ts';
 import { mediaKind, WeavaError } from '@weava/contracts';
 import sharp from 'sharp';
 import { inside } from '../../runtime-common/src/paths.ts';
@@ -15,6 +16,7 @@ export async function cropMedia(
   id: string,
   revision: number,
   crop: ImageCrop,
+  commit:CommitWrite=directWrite,
 ) {
   const original = site.media.get(id);
   if (!original || original.revision !== revision)
@@ -57,6 +59,8 @@ export async function cropMedia(
     original.value.name.replace(/\.[^.]+$/, '') + '-crop.png',
     { optimize: false },
   );
+  return commit(()=>{
+  if(site.media.get(id)?.revision!==revision)throw new WeavaError('裁切期间原图已变化，请重试。',409);
   const existing = site.media.get(prepared.id);
   if (existing) {
     queueMediaOptimization(site, existing.id);
@@ -77,4 +81,5 @@ export async function cropMedia(
   );
   queueMediaOptimization(site, saved.id);
   return saved;
+  });
 }

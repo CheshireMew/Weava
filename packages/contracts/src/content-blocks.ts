@@ -1,4 +1,5 @@
-import type { Block, ContentType } from './index.ts';
+import type {Block} from './layout.ts';
+import type {ContentType} from './content-types.ts';
 export function contentBlockIssues(blocks:Block[],definition:Pick<ContentType,'allowedBlocks'>,prefix='blocks') {
   const allowed=definition.allowedBlocks;
   if(!allowed)return [];

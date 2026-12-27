@@ -87,3 +87,21 @@ it('resolves public core subpaths without exposing the underlying file layout', 
   expect(checkModuleSource('apps/web/src/example.ts', "import {Site} from '@weava/core/site';", paths))
     .toEqual(['packages/core/src/api/site.ts']);
 });
+
+it.each(['packages/cli/src/run.ts', 'packages/crypto-migration/src/run.ts'])(
+  'keeps %s on public core entry points',
+  file => {
+    expect(() => checkModuleSource(file, "import '../../core/src/site.ts';", paths)).toThrow(/公开接口/);
+    expect(checkModuleSource(file, "import {Site} from '@weava/core/site';", paths))
+      .toEqual(['packages/core/src/api/site.ts']);
+  },
+);
+it('keeps the host independent of core, including lazy loads', () => {
+  expect(() => checkModuleSource('packages/manager/src/host.ts', "import('@weava/core/site');", paths))
+    .toThrow(/托管器/);
+});
+it('includes deferred runtime dependencies without adding type references to cycle checks', () => {
+  const source = "import type {Site} from './index.ts'; const load=()=>import('./api/site.ts');";
+  expect(checkModuleSource('packages/core/src/site.ts', source, paths, true))
+    .toEqual(['packages/core/src/api/site.ts']);
+});

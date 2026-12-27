@@ -1,5 +1,12 @@
 /** Only framework-owned labels are translated; authored content is never rewritten. */
 const labels:Record<string,[string,string,string?]>={
+  '打开原链接':['Open original','元のリンクを開く','開啟原始連結'],
+  '播放{title}':['Play {title}','{title}を再生','播放{title}'],
+  'YouTube 视频':['YouTube video','YouTube 動画','YouTube 影片'],
+  '哔哩哔哩视频':['Bilibili video','Bilibili 動画','嗶哩嗶哩影片'],
+  'X 帖子':['X post','X のポスト','X 貼文'],
+  '视频':['Video','動画','影片'],
+  '无法加载视频，请打开原链接观看。':['Video unavailable. Open the original link to watch it.','動画を読み込めません。元のリンクからご覧ください。','無法載入影片，請開啟原始連結觀看。'],
   '网络连接失败，请检查网络后重试。':['Could not connect. Check your connection and try again.','接続できません。ネットワークを確認して再試行してください。','網路連線失敗，請檢查網路後重試。'],
   '服务器返回异常，请稍后重试。':['The server returned an invalid response. Please try again later.','サーバーの応答が正しくありません。後でもう一度お試しください。','伺服器回應異常，請稍後重試。'],
   '展开子导航：{name}':['Expand submenu: {name}','サブメニューを開く：{name}','展開子導覽：{name}'],

@@ -47,7 +47,7 @@ export class BusinessStore{
  }
  close(){this.db.close();}
 }
-export function websiteContext(site:Site,business:BusinessStore,tasks:WebsiteContext['tasks'],request:Request,preview=false,entry?:any,readOnly=false,snapshot?:Release|null):WebsiteContext{
+export function websiteContext(site:Pick<Site, 'authenticate' | 'media' | 'publication' | 'root' | 'settings' | 'store' | 'visibleRelease'>,business:BusinessStore,tasks:WebsiteContext['tasks'],request:Request,preview=false,entry?:any,readOnly=false,snapshot?:Release|null):WebsiteContext{
  const release=snapshot===undefined?site.visibleRelease(false):snapshot,settings=snapshot!==undefined?release?.settings??site.settings().value:preview?site.settings().value:release?.settings??site.settings().value;
  return {id:process.env.WEAVA_SITE_ID??'site',root:site.root,preview,entry:readonlyView(entry),settings:readonlyView(settings),
   request:{url:new URL(request.url),method:request.method,owner:site.authenticate(/(?:^|;\s*)weava-session=([^;]+)/.exec(request.headers.get('cookie')??'')?.[1]??'')},

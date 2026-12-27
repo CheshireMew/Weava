@@ -5,7 +5,11 @@ import {Dialog} from '../Dialog.tsx';
 import { useSelectors } from '../Selectors.tsx';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import {useLexicalNodeSelection} from '@lexical/react/useLexicalNodeSelection';
-import { $getNodeByKey, DecoratorNode, type NodeKey } from 'lexical';
+import { $createParagraphNode, $createTextNode, $getNodeByKey, $isParagraphNode, DecoratorNode, HISTORY_PUSH_TAG, type NodeKey } from 'lexical';
+import {$createLinkNode} from '@lexical/link';
+import {normalizeContentUrl, safeContentUrl} from '@weava/contracts';
+import {videoLink} from '../../../../packages/runtime-common/src/video-links.ts';
+import {VideoPlayer} from './VideoPlayer.tsx';
 
 export class MediaNode extends DecoratorNode<any> {
   __src: string;
@@ -190,11 +194,25 @@ export function MediaElement({
   const [selected] = useLexicalNodeSelection(nodeKey);
   const [editing, setEditing] = useState(false),
     [draft, setDraft] = useState({ src, alt, caption, kind });
+  const video = kind === 'video' && videoLink(src);
+  function convertToLink() {
+    if (!video) return;
+    editor.update(() => {
+      const node = $getNodeByKey(nodeKey);
+      if (!(node instanceof MediaNode)) return;
+      const link = $createLinkNode(video.url).append($createTextNode(caption || video.url));
+      if ($isParagraphNode(node.getParent())) node.replace(link);
+      else node.replace($createParagraphNode().append(link));
+      link.selectEnd();
+    }, {tag: HISTORY_PUSH_TAG});
+  }
   return <>
     <figure className={'editor-media' + (selected ? ' is-selected' : '')} contentEditable={false}>
       <div className={'editor-media-preview is-' + kind}>
       {kind === 'video' ? (
-        <video src={src} controls />
+        <VideoPlayer src={src}>
+          {video && <button type="button" onClick={convertToLink}>转为普通链接</button>}
+        </VideoPlayer>
       ) : kind === 'audio' ? (
         <audio src={src} controls />
       ) : kind === 'file' ? (
@@ -228,7 +246,7 @@ export function MediaElement({
           const node = $getNodeByKey(nodeKey);
           if (node instanceof MediaNode) {
             const writable = node.getWritable();
-            writable.__src = draft.src;
+            writable.__src = draft.kind === 'video' ? normalizeContentUrl(draft.src) : draft.src;
             writable.__alt = draft.alt;
             writable.__caption = draft.caption;
             writable.__kind = draft.kind;
@@ -242,16 +260,21 @@ export function MediaElement({
             <input
               data-autofocus
               value={draft.src}
-              onChange={(event) => setDraft({ ...draft, src: event.target.value })}
+              required={draft.kind === 'video'}
+              onChange={(event) => {
+                const src = event.target.value;
+                event.target.setCustomValidity(draft.kind === 'video' && !safeContentUrl(normalizeContentUrl(src), true) ? '请填写有效的视频网址。' : '');
+                setDraft({ ...draft, src });
+              }}
             />
           </label>
-          <label>
+          {draft.kind !== 'video' && <label>
             图片说明或附件文字
             <input
               value={draft.alt}
               onChange={(event) => setDraft({ ...draft, alt: event.target.value })}
             />
-          </label>
+          </label>}
           <label>
             图注
             <input

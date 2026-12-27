@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { act, useState } from 'react';
 import {PreviewFrame} from '../apps/admin/src/PreviewFrame.tsx';
+import {renderDocument} from '../packages/core/src/documents.ts';
+import {enhancePublicHtml} from '../packages/core/src/public-enhancements.ts';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { EditSessionsProvider } from '../apps/admin/src/EditSessions.tsx';
@@ -8,10 +10,10 @@ import { SelectorsProvider, useSelectors } from '../apps/admin/src/Selectors.tsx
 import { Fields } from '../apps/admin/src/Fields.tsx';
 import { MergeDialog, RevisionDialog } from '../apps/admin/src/Revisions.tsx';
 import MediaManager from '../apps/admin/src/MediaManager.tsx';
-import HistoryMaintenance from '../apps/admin/src/HistoryMaintenance.tsx';
+import HistoryMaintenance from './fixtures/retired-admin/HistoryMaintenance.tsx';
 import Operations from '../apps/admin/src/Operations.tsx';
 import ImportManager from '../apps/admin/src/ImportManager.tsx';
-import {TemporaryMaintenance} from '../apps/admin/src/TemporaryMaintenance.tsx';
+import {TemporaryMaintenance} from './fixtures/retired-admin/TemporaryMaintenance.tsx';
 import { AnalyticsReportView } from '../apps/admin/src/AnalyticsReportView.tsx';
 import { ReportWorkspace } from '../apps/admin/src/analytics/report-workspace.ts';
 import {refreshBackgroundTasks} from '../apps/admin/src/background-tasks.ts';
@@ -22,6 +24,7 @@ import { adminQueries } from '../apps/admin/src/query-cache.ts';
 vi.mock('../apps/admin/src/upload-file.ts', () => ({ uploadFile: vi.fn() }));
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), waitJob: vi.fn(),submitJob:vi.fn() }));
+vi.mock('../apps/admin/src/admin-client.ts', () => mocks);
 vi.mock('../apps/admin/src/api.ts', () => mocks);
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
@@ -46,6 +49,23 @@ function paste(target: Element, files: File[] = [], itemsOnly = false) {
   target.dispatchEvent(event);
   return event;
 }
+
+it('plays a published video in the parent dialog while keeping article preview scripts disabled', async () => {
+  const source = 'https://youtu.be/M7lc1UVf-VE?t=21';
+  const content = renderDocument({version:1, format:'markdown', source});
+  await render(<PreviewFrame title="页面预览" src="/__preview/example?revision=1"/>);
+  const frame = host.querySelector('iframe')!, preview = document.implementation.createHTMLDocument('预览');
+  preview.body.innerHTML = enhancePublicHtml('<article>' + content + '</article>', {language:'zh-CN',preview:true,embedded:true});
+  expect(preview.querySelector('iframe,script')).toBeNull();
+  Object.defineProperty(frame, 'contentDocument', {configurable:true, value:preview});
+  await act(async () => {frame.dispatchEvent(new Event('load'));});
+  await act(async () => preview.querySelector<HTMLButtonElement>('[data-weava-play]')!.click());
+  expect(dialog('视频预览').querySelector('iframe')?.getAttribute('src')).toBe('https://www.youtube.com/embed/M7lc1UVf-VE?start=21');
+  expect(dialog('视频预览').querySelector('a')?.getAttribute('href')).toBe(source);
+  await click('关闭', dialog('视频预览'));
+  expect(dialog('视频预览')).toBeNull();
+  expect(frame.getAttribute('sandbox')).toBe('allow-same-origin');
+});
 
 it('copies exact code from sandboxed previews through the parent without enabling preview scripts', async()=>{
   const copy=vi.spyOn(navigator.clipboard,'writeText').mockResolvedValue();
@@ -236,6 +256,7 @@ it('changes the backup folder only on confirmation and verifies using the entere
       policy={...policy,revision:(policy.revision??0)+1,value:body.value};
       return policy;
     }
+    if(path==='backup/inventory')return {path:policy.value.path,items:[],jobs:[...jobs.values()]};
     if(path.startsWith('backup/inventory?'))return {path:new URLSearchParams(path.split('?')[1]).get('path'),items:[],jobs:[...jobs.values()]};
     if(path.startsWith('job/'))return jobs.get(path.slice(4));
     throw new Error('Unexpected backup request: '+path);
@@ -251,6 +272,7 @@ it('changes the backup folder only on confirmation and verifies using the entere
   await act(async()=>{await vi.dynamicImportSettled();});
   expect(host.textContent).toContain('正在读取');expect(mocks.submitJob).not.toHaveBeenCalled();
   await act(async()=>loadPolicy(policy));
+  expect(mocks.api.mock.calls.some(([path])=>path==='backup/inventory')).toBe(true);
   expect(host.querySelector('details')).toBeNull(); await click('更改位置'); await fill('dialog input', 'D:/Backups/test');
   await click('取消', dialog('更改备份位置'));
   expect(mocks.api.mock.calls.filter(([path,body])=>path==='backup/policy'&&body)).toHaveLength(0);

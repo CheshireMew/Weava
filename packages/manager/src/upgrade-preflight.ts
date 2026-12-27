@@ -80,12 +80,25 @@ export async function prepareUpgrade(attempt: UpgradeAttempt) {
   const missingStatic = routes.map(route => route.prefix + upgradeProbePath(originalStamp, candidate.manifestHash, buildHash).slice(1) + '.png');
   paths.push(...missingStatic);
   const priorProgram = programFor(installation, prior.programId, false);
-  const unchangedRendering = !options.check && !extensionIds.length && prior.siteBuildId === buildId &&
+  const unchangedRendering = !options.check && !extensionIds.length && attempt.context.sameBuild &&
     publicProgramFingerprint(priorProgram) === publicProgramFingerprint(candidate);
   const criticalPaths = [...(inventory.criticalPaths ?? inventory.paths), ...inventory.redirects,
   ...Object.keys(inventory.dynamicRedirects), ...paths.filter(path => path.includes('__weava_upgrade_missing_'))];
   const discovery = unchangedRendering ? 'selected' as const : undefined;
-  const baseline: SeoSnapshot = cached?.before ?? await captureSeo({
+  const captureBaseline = async () => {
+    if (options.check && !attempt.context.wasRunning) {
+      if (routing?.proxyOrigin) throw new Error('网站已停止，无法验证代理。请手动启动网站后再检查代理。');
+      const copy = await onlineWorkspace(home, root, priorProgram, prior.siteBuildId, prior.siteBuildHash);
+      if (copy.stamp !== originalStamp) throw new Error('准备旧站副本期间资料发生变化。');
+      const probe = await probeServer(installation.node, priorProgram, copy.root, config.environment, {
+        WEAVA_INSTALLATION: home, WEAVA_SITE_ID: id, WEAVA_RESOURCE_ROOT: root, WEAVA_SITE_BUILDS_ROOT: join(root, 'site-builds'),
+      });
+      try {
+        return await captureSeo({ origin: probe.origin, headers: probe.headers, domain: inventory.domain, paths,
+          redirects: inventory.redirects, dynamicRedirects: inventory.dynamicRedirects });
+      } finally { await probe.stop(); }
+    }
+    return captureSeo({
     origin,
     freshRobots: !!routing?.proxyOrigin,
     backendOrigin: installation.sites[id]?.proxyOrigin ? backend : undefined,
@@ -96,11 +109,14 @@ export async function prepareUpgrade(attempt: UpgradeAttempt) {
     redirects: inventory.redirects,
     dynamicRedirects: inventory.dynamicRedirects,
   });
+  };
+  const baseline: SeoSnapshot = cached?.before ?? await captureBaseline();
   atomic(join(work, 'seo-before.json'), baseline);
   if (siteStamp(root) !== originalStamp)
     throw new Error('采集公开页面时网站资料发生变化，旧站继续运行，请重试。');
   const rehearsal = cached?.rehearsal ?? await checkWorkspace(home, root, work, candidate);
   const after: SeoSnapshot = cached?.after ?? await captureCandidate(attempt.context, work, { inventory, paths: unchangedRendering ? criticalPaths : paths, discovery, origin, baseline });
+  attempt.context.assertRouting();
   const { report, approval, reportFile } = recordPreflight(attempt, { work, originalStamp, inventory, after, baseline, rehearsal });
 
   return { work, originalStamp, inventory, origin, criticalPaths, baseline, after, rehearsal, report, approval, reportFile, cached: !!cached, unchangedRendering };

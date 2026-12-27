@@ -5,7 +5,7 @@ import { entrySummary, recommendedEntries } from './editorial.ts';
 import { renderBlocks } from './render.ts';
 import type { ExtensionManager } from './extension-manager.ts';
 
-export async function previewSeo(site: Site, manager: ExtensionManager, input: {
+export async function previewSeo(site: Pick<Site, 'entryStore' | 'fieldWidgets' | 'settings' | 'store' | 'validateBlocks' | 'visibleRelease'>, manager: ExtensionManager, input: {
   entry?: Entry;
   settings?: Pick<Settings, 'domain' | 'name' | 'description' | 'seo'>;
   type?: string;
@@ -30,7 +30,7 @@ export async function previewSeo(site: Site, manager: ExtensionManager, input: {
   return manager.metadata(entry, release, new URL(entry.path, settings.domain));
 }
 
-export function internalLinkSuggestions(site: Site, id: string, context: string) {
+export function internalLinkSuggestions(site: Pick<Site, 'store' | 'visibleRelease'>, id: string, context: string) {
   const release = site.visibleRelease();
   const source = site.store.get('entry', id)?.value as Entry | undefined;
   if (!release || !source) return [];

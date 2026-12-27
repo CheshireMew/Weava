@@ -13,7 +13,7 @@ const summarize = (value: Metric) => ({ clicks: value.clicks, impressions: value
 const day = (date: string, offset: number) => new Date(Date.parse(date + 'T00:00:00Z') + offset * 86400000).toISOString().slice(0, 10);
 
 /** Suggestions retain their measured basis; no score, automatic rewrite or publication. */
-export function seoInsights(site: Site, options: { start?: string; end?: string } = {}) {
+export function seoInsights(site: Pick<Site, 'root' | 'settings' | 'store' | 'visibleRelease'>, options: { start?: string; end?: string } = {}) {
   const datasets = site.store.list('search-data').map(row => searchDatasetSchema.parse(row.value)).filter(dataset => dataset.kind === 'search-performance');
   const end = options.end ?? datasets.map(dataset => dataset.end).sort().at(-1) ?? new Date().toISOString().slice(0, 10);
   if (!validDate(end)) throw new WeavaError('需要有效的开始与结束日期。');

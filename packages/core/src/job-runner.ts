@@ -25,11 +25,18 @@ export class JobRunner {
   private service: TaskService;
   private background: TaskService;
   private publication: TaskService;
+  private signals: TaskService;
+  private contentFailure?: {release?:string; message:string};
+  get publicationWarning(){
+    return this.contentFailure && this.contentFailure.release===this.site.publication.currentId()
+      ? this.contentFailure.message : undefined;
+  }
   private processes: JobProcesses;
   private execution: JobExecution;
   private scheduler: PublicationScheduler;
   pause(value: boolean) {
     this.paused = value;
+    if (!value && this.signals?.isStopped)this.signals=new TaskService(this.site.root,this.options,1);
     if (!value && this.service?.isStopped)
       this.service = new TaskService(this.site.root, this.options);
     if (!value && this.background?.isStopped)
@@ -42,26 +49,31 @@ export class JobRunner {
     this.scheduler.refresh();
   }
   get pendingQueries() {
-    return this.service.pending + this.background.pending + this.publication.pending;
+    return this.signals.pending + this.service.pending + this.background.pending + this.publication.pending;
   }
   get queryProcessCount() {
-    return this.service.processCount + this.background.processCount + this.publication.processCount;
+    return this.signals.processCount + this.service.processCount + this.background.processCount + this.publication.processCount;
   }
   stopQueries(graceMs = 5000) {
     return Promise.all([
+      this.signals.stop(graceMs),
       this.service.stop(graceMs),
       this.background.stop(graceMs),
       this.publication.stop(graceMs),
     ]).then(() => {});
   }
   constructor(
-    private site: Site,
+    private site: Pick<
+      Site,
+      'root' | 'jobStore' | 'job' | 'activeJobs' | 'updateJob' | 'media' | 'publication' | 'store'
+    >,
     private options: JobRunnerOptions,
   ) {
     this.paused = options.startPaused ?? true;
     this.timeoutMs = options.timeoutMs ?? Number(process.env.WEAVA_JOB_TIMEOUT_MS ?? 1800000);
     if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1)
       throw new WeavaError('任务执行期限必须是正整数毫秒。');
+    this.signals = new TaskService(site.root, options, 1);
     this.service = new TaskService(site.root, options);
     this.background = new TaskService(site.root, options, 1);
     this.publication = new TaskService(site.root, options, 1);
@@ -109,6 +121,7 @@ export class JobRunner {
     }
   }
   private poll() {
+    this.execution.flush();
     this.processes.flushExits();
     if (this.stopped || this.paused || !this.site.jobStore.hasManagedQueue()) return;
     // A backup can hold the write reservation; keep idle polling read-only.
@@ -134,8 +147,16 @@ export class JobRunner {
       }
     }
   }
-  warmPublication() {
-    return this.publication.run('publication-warm', {});
+  async warmPublication() {
+    const release=this.site.publication.currentId();
+    try {
+      const result=await this.publication.run('publication-warm', {});
+      this.contentFailure=undefined;
+      return result;
+    } catch(error:any) {
+      this.contentFailure={release,message:error.message+(error.details?' '+JSON.stringify(error.details):'')};
+      throw error;
+    }
   }
   warmBackground() {
     if (this.paused || this.stopped) return Promise.resolve();
@@ -163,8 +184,8 @@ export class JobRunner {
             ? this.service
             : this.background;
     this.execution.run(job, service, () => {
-      if (this.site.jobStore.open) this.scheduler.completed(this.site.job(job.id));
       this.pump();
+      if (this.site.jobStore.open) this.scheduler.completed(this.site.job(job.id));
       this.refreshSchedule();
     });
   }
@@ -199,7 +220,9 @@ export class JobRunner {
     if (feature && !siteFeatures(this.site.root).includes(feature))
       return Promise.reject(new WeavaError('网站未启用此任务所需功能。', 404));
     return (
-      ['publication-review', 'publication-plan-review'].includes(operation)
+      ['analytics-collect','analytics-crawler','analytics-missing'].includes(operation)
+        ? this.signals
+        : ['publication-review', 'publication-plan-review'].includes(operation)
         ? this.publication
         : this.service
     ).run(operation, payload);

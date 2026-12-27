@@ -4,6 +4,7 @@ import { contentViewModels } from './content-view-models.ts';
 import { entrySchema, hasNoteContent, isNoteType, type Entry } from '@weava/contracts';
 import { useEffect, useState } from 'react';
 import { api, waitJob } from './api.ts';
+import { useEditSessions } from './EditSessions.tsx';
 import { drafts } from './draft-repository.ts';
 import { useContentLibrary } from './useContentLibrary.ts';
 import { useEntryEditor } from './useEntryEditor.ts';
@@ -27,6 +28,7 @@ export interface ContentWorkspaceOptions {
 }
 export function useContentWorkspace(options: ContentWorkspaceOptions) {
   const { state, receiveSchedules, tab, compact, setError, refresh, task } = options;
+  const editors = useEditSessions();
   const library = useContentLibrary(state, tab, setError);
   const editor = useEntryEditor({
     setError,
@@ -148,6 +150,12 @@ export function useContentWorkspace(options: ContentWorkspaceOptions) {
         true,
       );
       if (result?.status === 'complete') {
+        if (editor.session.record?.id !== row.id) return;
+        try { await editors.prepare(); }
+        catch (error) {
+          setPublicationNotice('先前版本已发布，仍有修改未完成，请处理后重新发布。');
+          throw error;
+        }
         if (editor.session.unchanged(checkpoint)) {
           editor.clear();
           options.notify((row.published??row.value.status === 'published') ? '笔记已更新发布' : '笔记已发布');

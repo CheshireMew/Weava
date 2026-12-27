@@ -10,7 +10,7 @@ import {storeRelease} from '../packages/core/src/publication-store.ts';
 import {searchPresentation} from '../packages/core/src/search-presentation.ts';
 import {publicDocumentResponse} from '../apps/web/src/public-documents.ts';
 import {replaceMediaUrls} from '../packages/core/src/media-replacement.ts';
-import {appendSiteEvent,registerEventConsumer,claimSiteEvents,finishSiteEvents,retrySiteEvents,readSiteEvents} from '../packages/core/src/site-events.ts';
+import {eventConsumers,appendSiteEvent,registerEventConsumer,claimSiteEvents,finishSiteEvents,retrySiteEvents,readSiteEvents} from '../packages/core/src/site-events.ts';
 import {Engagement} from '../packages/core/src/engagement.ts';
 import {migrateAnalyticsDiscovery,collectSearch,discoveryReport} from '../packages/core/src/analytics-discovery.ts';
 import {AnalyticsIngress} from '../packages/core/src/analytics-ingress.ts';
@@ -124,6 +124,16 @@ it('leases persistent external events, retries stable identities and rejects sta
   expect(()=>finishSiteEvents(db,'external',first.token!,undefined,2004)).toThrow(/租约/);
   expect(finishSiteEvents(db,'external',second.token!,undefined,2004).cursor).toBe(second.events[0].seq);
   expect(claimSiteEvents(db,'external',2005).events).toHaveLength(0);
+ appendSiteEvent(db,'backup.failed',{jobId:'last'},'last-event');
+ for (const outcome of ['expired','failed','complete']) {
+   db.prepare("UPDATE event_consumers SET attempts=9 WHERE id='external'").run();
+   const last=claimSiteEvents(db,'external',3000);
+   expect(eventConsumers(db,3001)[0].failed).toBe(false);
+   if(outcome==='expired')expect(()=>finishSiteEvents(db,'external',last.token!,undefined,last.leaseUntil)).toThrow(/租约/);
+   else finishSiteEvents(db,'external',last.token!,outcome==='failed'?'error':undefined,3001);
+   expect(eventConsumers(db,last.leaseUntil)[0].failed).toBe(outcome!=='complete');
+   retrySiteEvents(db,'external',last.leaseUntil);
+ }
 });
 it('filters comments and changes a reviewed batch atomically when all expected statuses still match',()=>{
   const {db}=fixture(),engagement=new Engagement(db,'test');

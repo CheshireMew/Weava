@@ -1,4 +1,7 @@
-import {expect, it} from 'vitest';
+import {enhancePublicHtml} from '../packages/core/src/public-enhancements.ts';
+import {expect, it, vi} from 'vitest';
+import {bilibiliPlayer} from '../apps/web/src/api/bilibili-player.ts';
+import {responseHeaders} from '../apps/web/src/response-policy.ts';
 import {load} from 'cheerio';
 import {renderDocument, articleOutline} from '../packages/core/src/documents.ts';
 import {composeMetadata, type PageMetadata} from '../packages/core/src/seo.ts';
@@ -7,6 +10,62 @@ import {createMarkdownParser} from '../packages/runtime-common/src/markdown.ts';
 import {normalizeContentUrl, safeContentUrl} from '@weava/contracts';
 
 const render = (source: string) => load(renderDocument({version: 1, format: 'markdown', source}), null, false);
+
+it.each([
+  ['https://www.youtube.com/watch?v=M7lc1UVf-VE&t=1m9s', 'https://www.youtube.com/embed/M7lc1UVf-VE?start=69'],
+  ['https://youtu.be/M7lc1UVf-VE?si=share#t=17', 'https://www.youtube.com/embed/M7lc1UVf-VE?start=17'],
+  ['https://youtube.com/shorts/M7lc1UVf-VE', 'https://www.youtube.com/embed/M7lc1UVf-VE'],
+  ['https://www.bilibili.com/video/BV1nzUYzvEFN/?p=2&t=31.8&spm_id_from=abc', 'https://player.bilibili.com/player.html?bvid=BV1nzUYzvEFN&autoplay=0&p=2&t=31'],
+  ['https://m.bilibili.com/video/av101/', 'https://player.bilibili.com/player.html?aid=101&autoplay=0'],
+  ['https://b23.tv/someCode?t=9', '/api/v1/bilibili-player?code=someCode&t=9'],
+  ['https://x.com/test/status/1891234567890123456/video/1?s=20', 'https://platform.twitter.com/embed/Tweet.html?id=1891234567890123456&dnt=true&lang=zh-cn&hideThread=true'],
+  ['https://twitter.com/i/web/status/1234', 'https://platform.twitter.com/embed/Tweet.html?id=1234&dnt=true&lang=zh-cn&hideThread=true'],
+])('publishes the same player and source link for Markdown and rich video %s', (url, player) => {
+  const rich = renderDocument({version: 1, format: 'lexical', source: {root: {type: 'root', children: [
+    {type:'image', kind:'video', src:url, caption:'示例文字'},
+  ]}}} as any);
+  expect(load(rich)('figcaption').text()).toBe('示例文字');
+  for (const $ of [load(rich), render('前文\n\n' + url + '\n\n后文')]) {
+    expect($('iframe')).toHaveLength(1);
+    expect($('iframe').attr('src')).toEqual(player);
+    expect($('iframe').attr('referrerpolicy')).toBe('strict-origin-when-cross-origin');
+    expect($('iframe').attr('sandbox')).toContain('allow-same-origin');
+    expect($('a.weava-video-source').attr('href')).toBe(url);
+    expect($('video')).toHaveLength(0);
+  }
+});
+
+it('leaves inline URLs, explicit links, code, lookalike domains and authored iframe permissions alone', () => {
+  const url = 'https://youtu.be/M7lc1UVf-VE';
+  const $ = render(['正文 ' + url, '[' + url + '](' + url + ')', '<' + url + '>', '~~~\n' + url + '\n~~~',
+    '    ' + url, '> ' + url, 'https://www.youtube.com.example.org/watch?v=M7lc1UVf-VE',
+    'https://youtube.com@unrelated.test/watch?v=M7lc1UVf-VE', 'https://cdn.example.org/file.mp4?source=1&x=2',
+    '<iframe src="https://unrelated.test/" sandbox="allow-same-origin"></iframe>'].join('\n\n'));
+  expect($('iframe')).toHaveLength(1);
+  expect($('iframe').attr('sandbox')).toBe('allow-scripts');
+  expect($('video').attr('src')).toBe('https://cdn.example.org/file.mp4?source=1&x=2');
+  expect($('a[href="' + url + '"]')).toHaveLength(2);
+  const response = new Response();
+  responseHeaders({url:new URL('https://example.org/admin/')} as any, response, true);
+  const policy = response.headers.get('content-security-policy')!;
+  expect(policy).toContain("frame-src 'self' https://www.youtube.com https://player.bilibili.com https://platform.twitter.com;");
+  expect(policy).toContain("media-src 'self' blob: https:");
+  expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+});
+
+it('expands b23 short links only to the Bilibili player without fetching an arbitrary destination', async () => {
+  const remote = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.redirect('https://www.bilibili.com/video/BV1nzUYzvEFN?p=2'))
+    .mockResolvedValueOnce(Response.redirect('https://unrelated.test/video/BV1nzUYzvEFN'));
+  try {
+    const result = await bilibiliPlayer(new URLSearchParams('code=ExampleA&t=14'));
+    expect(result.headers.get('location')).toBe('https://player.bilibili.com/player.html?bvid=BV1nzUYzvEFN&autoplay=0&p=2&t=14');
+    expect(remote).toHaveBeenCalledWith('https://b23.tv/ExampleA', expect.objectContaining({redirect:'manual'}));
+    expect((await bilibiliPlayer(new URLSearchParams('code=ExampleB'))).status).toBe(502);
+    expect((await bilibiliPlayer(new URLSearchParams('code=../bad'))).status).toBe(400);
+    expect(remote).toHaveBeenCalledTimes(2);
+  } finally {remote.mockRestore();}
+});
 
 it.each([
   ['www.bilibili.com/video/BV1nzUYzvEFN', 'https://www.bilibili.com/video/BV1nzUYzvEFN'],
@@ -174,4 +233,17 @@ it('provides code copying for direct extension previews and lets embedded previe
   expect(direct('script:not([type="application/ld+json"])').map((_i,node)=>direct(node).attr('src')).get()).toEqual(['/weava-code.js']);
   const embedded = load(composeMetadata(html, meta, {preview:true,embedded:true}));
   expect(embedded('script:not([type="application/ld+json"])')).toHaveLength(0);
+});
+
+it.each([['en-US','en','X post','Open original'],['ja','ja','X のポスト','元のリンクを開く'],['zh-TW','zh-tw','X 貼文','開啟原始連結']])('localizes stored visitor players and short-link failures for %s',async(language,code,title,label)=>{
+ const html=renderDocument({version:1,format:'markdown',source:'https://x.com/test/status/1234\n\nhttps://b23.tv/test'+code.replace('-','')});
+ const $=load(enhancePublicHtml(html,{language}));
+ expect($('iframe').first().attr('title')).toBe(title);
+ expect($('iframe').first().attr('src')).toContain('lang='+code);
+ expect($('.weava-video-source').first().text()).toContain(label);
+ const params=new URL($('iframe').last().attr('src')!,'https://example.com').searchParams;
+ expect(params.get('lang')).toBe(code);
+ const request=vi.spyOn(globalThis,'fetch').mockRejectedValueOnce(new Error('offline'));
+ try {expect(await (await bilibiliPlayer(params)).text()).not.toContain('无法加载视频');}
+ finally {request.mockRestore();}
 });

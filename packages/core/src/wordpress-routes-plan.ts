@@ -12,7 +12,7 @@ import { inspectWordPressCompatibility } from './wordpress-routes-extension.ts';
 import type { WordPressRoutes } from './wordpress-routes-schema.ts';
 
 export function prepareWordPressRoutes(
-  site: Site,
+  site: Pick<Site, 'entryStore' | 'settings' | 'store' | 'terms'>,
   snapshot: WordPressRoutes,
   target: string,
   dryRun: boolean,

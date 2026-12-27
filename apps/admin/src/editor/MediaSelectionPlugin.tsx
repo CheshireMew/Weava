@@ -11,7 +11,7 @@ export function MediaSelectionPlugin({onEdit}: {onEdit: () => void}) {
     let hinted: HTMLElement | null = null;
     let gapClick = false;
     const clear = () => {hinted?.removeAttribute('data-insert-side'); hinted = null;};
-    const figureFor = (target: EventTarget | null) => target instanceof Element && !target.closest('button,input,audio,video') ? target.closest<HTMLElement>('.editor-media') : null;
+    const figureFor = (target: EventTarget | null) => target instanceof Element && !target.closest('button,input,audio,video,iframe,a') ? target.closest<HTMLElement>('.editor-media') : null;
     const edge = (root: HTMLElement, event: MouseEvent) => {
       const figure = figureFor(event.target);
       for (const element of figure ? [figure] : root.querySelectorAll<HTMLElement>('.editor-media')) {

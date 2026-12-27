@@ -82,7 +82,7 @@ export class EntryRepository {
     return (
       this.store.raw
         .prepare(
-          "SELECT revision FROM published_entry_revisions WHERE entry_id=? AND release_id=(SELECT value FROM state WHERE key='release')",
+          "SELECT revision FROM current_entry_revisions WHERE entry_id=?",
         )
         .get(id) as { revision: number } | undefined
     )?.revision;

@@ -34,7 +34,15 @@ foreach ($path in @($siteRoot,$backupPath)) {
     if ($path.Equals($frameworkPath,[StringComparison]::OrdinalIgnoreCase) -or $path.StartsWith($frameworkPath+'\',[StringComparison]::OrdinalIgnoreCase) -or $frameworkPath.StartsWith($path+'\',[StringComparison]::OrdinalIgnoreCase)) { throw '站点、备份和程序仓库必须互相独立。' }
 }
 if (!(Test-Path -LiteralPath (Join-Path $siteRoot 'site.json'))) { throw '请先初始化站点。' }
-if (!(Test-Path -LiteralPath (Join-Path $frameworkRoot 'dist\current.json'))) { throw '请先构建生产程序。' }
+$hint = Join-Path $frameworkRoot 'dist\installation.json'
+$installation = if ($env:WEAVA_INSTALLATION) { $env:WEAVA_INSTALLATION } elseif (Test-Path -LiteralPath $hint) { (Get-Content -LiteralPath $hint -Raw -Encoding UTF8 | ConvertFrom-Json).root }
+if ($installation) {
+  $descriptor = Get-Content -LiteralPath (Join-Path $siteRoot 'site.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  $registered = Get-Content -LiteralPath (Join-Path $installation 'installation.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  $entry = $registered.sites.($descriptor.id)
+  if ($descriptor.version -ne 2 -or !$entry -or [IO.Path]::GetFullPath($entry.root).TrimEnd('\') -ne $siteRoot) { throw '请先使用 site adopt 登记这个站点。' }
+  if (!(Test-Path -LiteralPath (Join-Path $installation 'weava.cmd') -PathType Leaf)) { throw '已登记的托管入口不存在。' }
+} elseif (!(Test-Path -LiteralPath (Join-Path $frameworkRoot 'dist\current.json')) -and !(Test-Path -LiteralPath (Join-Path $siteRoot 'program.json'))) { throw '请先构建生产程序。' }
 # Resolve and inspect the entire chosen trees before changing any permissions.
 $members = @((Get-Item -LiteralPath $siteRoot),(Get-Item -LiteralPath $backupPath)) + @(Get-ChildItem -LiteralPath $siteRoot,$backupPath -Force -Recurse)
 foreach ($member in $members) {
@@ -60,12 +68,16 @@ if ($Prepare) {
     exit 0
 }
 foreach ($member in $members) {
-    $acl = Get-Acl -LiteralPath $member.FullName
-    foreach ($rule in $acl.Access) {
+    # Read the same DACL as -Prepare without relying on the parent shell's module path.
+    $acl = if ($PSVersionTable.PSEdition -eq 'Core') {
+        [IO.FileSystemAclExtensions]::GetAccessControl($member)
+    } else { $member.GetAccessControl() }
+    $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    foreach ($rule in $rules) {
         $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
         if ($rule.AccessControlType -eq 'Allow' -and $sid -notin $allowedSids) { throw "数据权限过宽：$($member.FullName)。请先由管理员执行 -Prepare。" }
     }
-    $granted = @($acl.Access | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value })
+    $granted = @($rules | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value })
     if ($serviceSid.Value -notin $granted) { throw "服务账户没有数据权限：$($member.FullName)" }
 }
 if ($CheckOnly) { Write-Output '部署参数、数据目录及访问权限检查通过。'; exit 0 }
@@ -78,5 +90,6 @@ $env:WEAVA_TRUSTED_PROXIES = '127.0.0.1,::1'
 $env:WEAVA_REQUIRE_HTTPS = '1'
 $env:WEAVA_BACKUP_ROOT = $backupPath
 $publicUrl = $PublicOrigin.GetLeftPart([UriPartial]::Authority)
+$env:WEAVA_PUBLIC_ORIGIN = $publicUrl
 & (Join-Path $PSScriptRoot 'run.ps1') --site $siteRoot --url $publicUrl start --port $Port
 exit $LASTEXITCODE

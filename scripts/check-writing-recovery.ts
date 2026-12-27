@@ -19,7 +19,7 @@ export async function checkWritingRecovery({ origin, api, page, context, passwor
 }) {
   const row = await api('entries/create', { kind: 'content', type: 'post', title: '写作恢复样例' });
   const release = (await fetch(origin + '/__health').then((response) => response.json()) as any).releaseId;
-  const open = async (title: string) => { await page.goto(origin + '/admin/'); await page.getByLabel('搜索内容', { exact: true }).fill(title); await page.locator('.entry-list button').filter({ has: page.getByRole('heading', { name: title, exact: true }) }).click(); };
+  const open = async (title: string) => { await page.goto(origin + '/admin/'); await page.getByLabel('搜索内容', { exact: true }).fill(title); await page.locator('.publication-open').filter({has:page.locator('.publication-title').and(page.getByText(title,{exact:true}))}).click(); };
   const waitForDraft = async (title?: string) => {
     for (let i = 0; i < 40; i++) {
       const copies = await readBrowserDrafts(page, row.id);
@@ -35,8 +35,7 @@ export async function checkWritingRecovery({ origin, api, page, context, passwor
   await page.getByLabel('内容标题').fill('未保存第二版');
   await waitForDraft('未保存第二版');
   page.once('dialog', dialog => { assert.equal(dialog.type(), 'beforeunload'); void dialog.accept(); });
-  await page.reload(); await page.getByLabel('搜索内容', { exact: true }).fill('写作恢复样例');
-  await page.locator('.entry-list button').filter({ has: page.getByRole('heading', { name: '写作恢复样例', exact: true }) }).click();
+  await open('写作恢复样例');
   await page.getByRole('button', { name: '恢复到编辑器', exact: true }).click();
   assert.equal(await page.getByLabel('内容标题').inputValue(), '未保存第二版');
   await page.unroute('**/api/admin/v1/entry');
@@ -44,9 +43,9 @@ export async function checkWritingRecovery({ origin, api, page, context, passwor
   for (let i = 0; i < 40; i++) { if ((await api('entry/' + row.id)).value.title === '未保存第二版') break; await new Promise((resolve) => setTimeout(resolve, 100)); }
   assert.equal((await api('entry/' + row.id)).value.title, '未保存第二版');
   await waitForDraft();
-  await page.getByRole('button', { name: '本地草稿', exact: true }).click();
+  await page.locator('.save-status').filter({hasText:'已保存'}).waitFor();
   await page.getByRole('button', { name: '恢复到编辑器', exact: true }).waitFor({ state: 'hidden' });
-  await context.request.post(origin + '/api/admin/v1/logout', { data: {} });
+  assert((await context.request.post(origin + '/api/admin/v1/logout', { data: {} })).ok());
   await page.getByLabel('内容标题').fill('重新登录后保存');
   const dialog = page.getByRole('dialog', { name: '重新登录', exact: true }); await dialog.waitFor();
   assert.equal(await page.getByLabel('内容标题').inputValue(), '重新登录后保存');

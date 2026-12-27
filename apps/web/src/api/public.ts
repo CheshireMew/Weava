@@ -1,4 +1,5 @@
 import { queryPublished, contentQuery } from '@weava/core/content';
+import {normalizePath} from '@weava/core/runtime';
 import { publishedMetadata } from '@weava/core/publication';
 import { WeavaError as DomainError, supportsDiscussion } from '@weava/contracts';
 
@@ -8,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 
 import type { ApiServices, AdminContext } from './types.ts';
 import { json } from './transport.ts';
+import {bilibiliPlayer} from './bilibili-player.ts';
 import { assertJsonRequest, assertRequestOrigin } from '@weava/core/http';
 import type { Release } from '@weava/contracts';
 import type { SiteRenderer } from '@weava/core/site';
@@ -33,7 +35,7 @@ function allowedAnalyticsPaths(release: Release | null, renderer: SiteRenderer |
   return cached.paths;
 }
 export async function publicApi(
-  services: Pick<ApiServices, 'site' | 'analytics' | 'engagement'> & {siteRenderer?:Promise<import('@weava/core/site').SiteRenderer|null>},
+  services: Pick<ApiServices, 'site' | 'analytics' | 'engagement'> & {jobs?:Pick<ApiServices['jobs'],'query'>;siteRenderer?:Promise<import('@weava/core/site').SiteRenderer|null>},
   context: AdminContext,
   route: string,
 ) {
@@ -42,6 +44,7 @@ export async function publicApi(
   const method = request.method;
   assertRequestOrigin(request,identity.protocol);
   if(method==='POST')assertJsonRequest(request);
+  if (route === 'v1/bilibili-player' && method === 'GET') return bilibiliPlayer(url.searchParams);
   if (['v1/engagement', 'v1/like', 'v1/comment', 'v1/comment-like', 'v1/comment-captcha'].includes(route)) {
     const write = method === 'POST';
     if ((route === 'v1/engagement' && method !== 'GET') || (route !== 'v1/engagement' && !write))
@@ -113,13 +116,24 @@ export async function publicApi(
     if (request.headers.get('dnt') === '1' || cookies.get('weava-exclude')?.value === '1' ||
       site.authenticate(cookies.get('weava-session')?.value ?? '')) return json({ accepted: 0 });
     const ip = identity.network;
-    return json(
-      analytics.collect(
-        await readJsonBody(request, 131072),
-        request.headers.get('user-agent') ?? '',
-        allowedAnalyticsPaths(site.visibleRelease(), await services.siteRenderer),
-        { ip, origin: url.origin, language: request.headers.get('accept-language') || '' },
-      ),
-    );
+    const value=await readJsonBody(request,131072);
+    const agent=request.headers.get('user-agent')??'';
+    const allowed=allowedAnalyticsPaths(site.visibleRelease(),await services.siteRenderer);
+    const context={ip,origin:url.origin,language:request.headers.get('accept-language')||''};
+    if(!services.jobs?.query)return json(analytics.collect(value,agent,allowed,context));
+    // Send only decisions for paths in this bounded batch, never the entire catalog.
+    const paths=new Set<string>();
+    for(const event of Array.isArray(value)?value:[value]){
+      if(typeof event?.path!=='string')continue;
+      try{
+        const path=normalizePath(event.path);
+        if(allowed.has(path))paths.add(path);
+        if(event.kind==='search-click'){
+          const target=new URL(String(event.target),'https://weava.invalid').pathname;
+          if(allowed.has(target))paths.add(target);
+        }
+      }catch{}
+    }
+    return json(await services.jobs.query('analytics-collect',{value,agent,allowed:[...paths],context}));
   }
 }

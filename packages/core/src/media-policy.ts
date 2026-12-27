@@ -44,13 +44,17 @@ export function indexReleaseMedia(db: Database.Database, release: Release) {
     if (entry.visibility === 'private') rememberPrivateMedia(db,refs);
     else for (const path of refs) pub.run(release.id,path);
   }
-  for (const path of mediaReferencesIn([release.settings,referencedLayouts(undefined,release)])) pub.run(release.id,path);
+  for (const path of mediaReferencesIn([release.settings,referencedLayouts(undefined,release)],release.settings.domain)) pub.run(release.id,path);
 }
 export function privateMedia(db: Database.Database, input: string) {
   const path = mediaIdentity(input);
   // Public reuse overrides private history only within the same original/derivative family.
-  if (db.prepare(`SELECT 1 FROM public_media_paths p WHERE p.release_id=(SELECT value FROM state WHERE key='release')
-    AND (p.path=? OR p.path IN (SELECT f.path FROM media_family f JOIN media_family own ON own.media_id=f.media_id WHERE own.path=?)) LIMIT 1`).get(path,path)) return false;
+  if (db.prepare(`SELECT 1 FROM public_media_paths p WHERE p.path IN (
+      SELECT ? UNION ALL SELECT f.path FROM media_family f JOIN media_family own ON own.media_id=f.media_id WHERE own.path=?
+    ) AND (p.release_id=(SELECT value FROM state WHERE key='release') OR EXISTS (
+      SELECT 1 FROM publication_page_units u JOIN publication_release_pages r ON r.page_key=u.page_key
+      WHERE u.unit_key=p.release_id AND r.release_id=(SELECT value FROM state WHERE key='release')
+    )) LIMIT 1`).get(path,path)) return false;
   return !!db.prepare(`WITH RECURSIVE family(id) AS (
       SELECT media_id FROM media_family WHERE path=? UNION SELECT p.parent FROM media_parents p JOIN family f ON p.child=f.id
     ) SELECT 1 FROM private_media_paths p WHERE p.path=? OR p.path IN (SELECT path FROM media_family WHERE media_id IN family) LIMIT 1`).get(path,path);

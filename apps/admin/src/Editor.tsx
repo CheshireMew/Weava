@@ -1,6 +1,6 @@
 import {markdownMedia} from '../../../packages/runtime-common/src/writing-format.ts';
 import {useState,useRef} from 'react';
-import {type SelectedMedia} from './Selectors.tsx';
+import {EditorContext, type EditorProps} from './editor/NestedEditor.tsx';
 import {clipboardImages,hasDroppedFiles,UploadStatus,useFileUploads} from './file-drop.tsx';
 import {LexicalComposer} from '@lexical/react/LexicalComposer';
 import {RichTextPlugin} from '@lexical/react/LexicalRichTextPlugin';
@@ -13,7 +13,7 @@ import {CheckListPlugin} from '@lexical/react/LexicalCheckListPlugin';
 import {LinkPlugin} from '@lexical/react/LexicalLinkPlugin';
 import {TablePlugin} from '@lexical/react/LexicalTablePlugin';
 import {HorizontalRuleNode} from '@lexical/react/LexicalHorizontalRuleNode';
-import {HtmlPageText} from './ImportedContentEditor.tsx';
+import {HtmlPageText} from './HtmlPageText.tsx';
 import {HeadingNode,QuoteNode} from '@lexical/rich-text';
 import {ListNode,ListItemNode} from '@lexical/list';
 import {LinkNode,AutoLinkNode} from '@lexical/link';
@@ -38,7 +38,11 @@ import {writingDOMImport} from './editor/writing-dom.ts';
 const documentNodes=[HeadingNode,QuoteNode,ListNode,ListItemNode,LinkNode,AutoLinkNode,CodeNode,CodeHighlightNode,
   TableNode,TableRowNode,TableCellNode,MediaNode,HorizontalRuleNode,EmbedNode,ButtonLinkNode,DetailsNode,FootnoteNode];
 
-export function Editor({
+export function Editor(props: EditorProps) {
+  return <EditorContext.Provider value={Editor}><EditorBody {...props}/></EditorContext.Provider>;
+}
+
+function EditorBody({
   value,
   onChange,
   onMedia,
@@ -49,18 +53,7 @@ export function Editor({
   placeholder = '写下你的内容…',
   compact = false,
   snippets = true,
-}: {
-  value: Document;
-  onChange: (value: Document) => void;
-  onMedia: () => Promise<SelectedMedia | null>;
-  onError: (message: string) => void;
-  toolbarTarget?: HTMLElement | null;
-  entryId?: string;
-  outputFormat?: 'lexical' | 'markdown';
-  placeholder?: string;
-  compact?: boolean;
-  snippets?: boolean;
-}) {
+}: EditorProps) {
   const [mode, setMode] = useState(() => supportsVisualEditing(value) ? 'visual' : 'source');
   const uploads = useFileUploads();
   const editing = useRef(false);
@@ -87,7 +80,17 @@ export function Editor({
     current.current = { ...current.current, value: document };
     if (!unchanged) current.current.onChange(document);
   }
-  function uploadSource(files: File[], offset: number) {
+  function uploadSource(files: File[], offset: number, anchor?: import('./editor/SourceCode.tsx').UploadAnchor) {
+    if (anchor && files.length) {
+      const insert = anchor(offset);
+      let remaining = files.length;
+      uploads.upload(files, (row, file) => {
+        const text = markdownMedia({kind:'image',url:row.value.url,alt:row.value.alt ?? file.name});
+        insert('\n\n'+text+'\n\n', remaining === 1);
+        remaining--;
+      });
+      return;
+    }
     const position = {offset}; sourceDrops.current.push(position);
     let remaining = files.length;
     uploads.upload(files, (row, file) => {
@@ -116,16 +119,16 @@ export function Editor({
         }
         setMode('visual');
       }}
-      onDrop={(event,offset) => {
+      onDrop={(event,offset,anchor) => {
         if (!hasDroppedFiles(event.dataTransfer)) return;
         event.preventDefault(); event.stopPropagation();
-        uploadSource(Array.from(event.dataTransfer.files), offset);
+        uploadSource(Array.from(event.dataTransfer.files), offset, anchor);
       }}
-      onPaste={(event,offset) => {
+      onPaste={(event,offset,anchor) => {
         const files = clipboardImages(event.clipboardData);
         if (!files.length) return;
         event.preventDefault(); event.stopPropagation();
-        uploadSource(files, offset);
+        uploadSource(files, offset, anchor);
       }}/>
     <UploadStatus uploads={uploads}/>
   </div>:null;

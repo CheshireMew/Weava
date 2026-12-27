@@ -15,7 +15,7 @@ import type { Site } from './site.ts';
 import { closeStagedRequest, expireUploads, registerStagedRequest, temporaryPath } from './temporary-files.ts';
 
 /** Normal uploads stream once; only explicit resumable clients need upload sessions. */
-export async function receiveMediaFile(site: Site, request: Request, options: { name: string; groupId?: string }) {
+export async function receiveMediaFile(site: Pick<Site, 'jobStore' | 'media' | 'root' | 'settings' | 'store'>, request: Request, options: { name: string; groupId?: string }) {
   if (!options.name || options.name.length > 300 || !isUploadFormat(options.name)) throw new WeavaError('不支持这个附件格式。');
   if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/octet-stream') throw new WeavaError('上传需要二进制内容。', 415);
   const maximum=mediaUploadLimit(options.name,uploadLimits(site)),announced=Number(request.headers.get('content-length'));
@@ -99,14 +99,14 @@ const wire = (row: Upload) => ({
   chunkBytes: uploadChunkBytes,
   ...(row.job_id ? { jobId: row.job_id } : {}),
 });
-function find(site: Site, id: string) {
+function find(site: Pick<Site, 'store'>, id: string) {
   const row = site.store.raw.prepare('SELECT * FROM media_uploads WHERE id=?').get(id) as
     Upload | undefined;
   if (!row) throw new WeavaError('上传不存在。', 404);
   return row;
 }
 export function beginMediaUpload(
-  site: Site,
+  site: Pick<Site, 'root' | 'settings' | 'store'>,
   name: string,
   size: number,
   key?: string,
@@ -159,12 +159,12 @@ export function beginMediaUpload(
     })
     .immediate();
 }
-export function mediaUploadStatus(site: Site, id: string) {
+export function mediaUploadStatus(site: Pick<Site, 'store'>, id: string) {
   expireUploads(site);
   return wire(find(site, id));
 }
 /** A short lease protects concurrent chunks; the database write lock is never held across network I/O. */
-export async function receiveMediaChunk(site: Site, id: string, offset: number, request: Request) {
+export async function receiveMediaChunk(site: Pick<Site, 'root' | 'store'>, id: string, offset: number, request: Request) {
   if (!Number.isSafeInteger(offset) || offset < 0) throw new WeavaError('上传位置无效。');
   if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/octet-stream')
     throw new WeavaError('上传分块需要二进制内容。', 415);
@@ -248,7 +248,7 @@ export async function receiveMediaChunk(site: Site, id: string, offset: number, 
       .run(id, lease);
   }
 }
-export function finishMediaUpload(site: Site, jobs: Pick<JobRunner, 'enqueue'>, id: string) {
+export function finishMediaUpload(site: Pick<Site, 'job' | 'store'>, jobs: Pick<JobRunner, 'enqueue'>, id: string) {
   return site.store.raw
     .transaction(() => {
       const row = find(site, id),
@@ -276,7 +276,7 @@ export function finishMediaUpload(site: Site, jobs: Pick<JobRunner, 'enqueue'>, 
 }
 
 /** Commit the library record only after the durable file and upload state agree. */
-export async function completeMediaUpload(site: Site, id: string, jobId: string) {
+export async function completeMediaUpload(site: Pick<Site, 'jobStore' | 'media' | 'root' | 'settings' | 'store'>, id: string, jobId: string) {
   const upload = find(site, id);
   if (upload.job_id !== jobId) throw new WeavaError('上传任务已变化，请重新读取上传状态。', 409);
   const staging = temporaryPath(site, 'uploads/' + upload.id + '.bin');
@@ -306,8 +306,7 @@ export async function completeMediaUpload(site: Site, id: string, jobId: string)
     const prepared = await prepareMedia(site, source, upload.name, {
       hash: upload.sha256!, move: true, optimize: false,
     });
-    const record = site.store.raw
-      .transaction(() => {
+    const record = site.jobStore.commitResult(jobId, () => {
         if (find(site, id).job_id !== jobId)
           throw new WeavaError('上传任务已变化，请重新读取上传状态。', 409);
         const existing = site.store.get('media', prepared.id);
@@ -318,8 +317,7 @@ export async function completeMediaUpload(site: Site, id: string, jobId: string)
           .run(destination, id);
         queueMediaOptimization(site, record.id);
         return record;
-      })
-      .immediate();
+      });
     void unlink(staging).catch(() => {});
     return record;
   } catch (error: any) {

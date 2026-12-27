@@ -2,7 +2,9 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
 import {$createLinkNode, $isLinkNode, $toggleLink, type LinkNode} from '@lexical/link';
-import {$createTextNode, $getNearestNodeFromDOMNode, $getNodeByKey, $getSelection, $insertNodes, $isRangeSelection, $isTextNode, $setSelection, CLICK_COMMAND, COMMAND_PRIORITY_HIGH, createCommand, HISTORY_PUSH_TAG, KEY_MODIFIER_COMMAND, type LexicalNode, type RangeSelection} from 'lexical';
+import {$addUpdateTag, $createParagraphNode, $createTextNode, $getNearestNodeFromDOMNode, $getNodeByKey, $getSelection, $insertNodes, $isParagraphNode, $isRangeSelection, $isRootNode, $isTextNode, $setSelection, CLICK_COMMAND, COMMAND_PRIORITY_HIGH, createCommand, HISTORY_PUSH_TAG, KEY_MODIFIER_COMMAND, PASTE_COMMAND, type LexicalNode, type ParagraphNode, type RangeSelection} from 'lexical';
+import {videoLink, webAddress} from '../../../../packages/runtime-common/src/video-links.ts';
+import {MediaNode} from './nodes.tsx';
 import {api} from '../api.ts';
 import {useSelectors} from '../Selectors.tsx';
 import {usePopover} from '../usePopover.ts';
@@ -17,8 +19,23 @@ export function $parentLink(node: LexicalNode | null): LinkNode | null {
 
 interface LinkPopup {
   mode: 'view' | 'edit'; key?: string; href: string; selection: RangeSelection | null;
+  canEmbed: boolean;
   context: string;
   anchor: Pick<DOMRectReadOnly, 'top' | 'bottom' | 'left' | 'right'>;
+}
+
+function $videoParagraph(node: LinkNode) {
+  const parent = node.getParent();
+  if ($isParagraphNode(parent) && $isRootNode(parent.getParent()) && parent.getChildrenSize() === 1
+    && node.getType() === 'link' && videoLink(node.getURL())) return parent;
+}
+
+function $replaceWithVideo(paragraph: ParagraphNode, url: string, caption = '') {
+  const media = new MediaNode(url, '', 'video', undefined, caption);
+  paragraph.replace(media);
+  const next = media.getNextSibling();
+  if ($isParagraphNode(next)) next.selectStart();
+  else media.insertAfter($createParagraphNode()).selectStart();
 }
 
 export function LinkEditorPlugin({onEdit, onError, entryId}: {onEdit: () => void; onError: (message: string) => void; entryId?: string}) {
@@ -48,10 +65,26 @@ export function LinkEditorPlugin({onEdit, onError, entryId}: {onEdit: () => void
     const href = node?.getURL() ?? '';
     dismissed.current = undefined; dirtyUrl.current = false; setUrl(href);
     const context = (range?.getTextContent() || range?.anchor.getNode().getTopLevelElement()?.getTextContent() || '').trim().slice(0, 500);
-    setState({mode, key: node?.getKey(), href, selection: range, context, anchor: {top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right}});
+    setState({mode, key: node?.getKey(), href, canEmbed: !!node && !!$videoParagraph(node), selection: range, context, anchor: {top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right}});
   }, [editor]);
 
   useEffect(() => {
+    const removePaste = editor.registerCommand(PASTE_COMMAND, event => {
+      if (!('clipboardData' in event) || !event.clipboardData || event.clipboardData.files.length) return false;
+      const selection = $getSelection();
+      if (!$isRangeSelection(selection) || !selection.isCollapsed() || selection.hasFormat('code')) return false;
+      const anchor = selection.anchor.getNode(), paragraph = anchor.getTopLevelElement();
+      if (!$isParagraphNode(paragraph) || $parentLink(anchor)) return false;
+      const url = webAddress(event.clipboardData.getData('text/plain'));
+      if (!url) return false;
+      const video = videoLink(url), empty = $isRootNode(paragraph.getParent()) && !paragraph.getTextContent().trim() && paragraph.getChildren().every($isTextNode);
+      if (!video && (!empty || event.clipboardData.getData('text/html'))) return false;
+      event.preventDefault();
+      $addUpdateTag(HISTORY_PUSH_TAG);
+      if (empty && video) $replaceWithVideo(paragraph, url);
+      else $insertNodes([$createLinkNode(url).append($createTextNode(url))]);
+      return true;
+    }, COMMAND_PRIORITY_HIGH);
     const removeOpen = editor.registerCommand(OPEN_LINK_EDITOR_COMMAND, () => {show('edit'); return true;}, COMMAND_PRIORITY_HIGH);
     const removeShortcut = editor.registerCommand(KEY_MODIFIER_COMMAND, event => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k') return false;
@@ -76,7 +109,7 @@ export function LinkEditorPlugin({onEdit, onError, entryId}: {onEdit: () => void
         show('view', node);
       });
     });
-    return () => {removeOpen(); removeShortcut(); removeClick(); removeUpdate();};
+    return () => {removePaste(); removeOpen(); removeShortcut(); removeClick(); removeUpdate();};
   }, [editor, show, close]);
 
   useEffect(() => {
@@ -125,6 +158,21 @@ export function LinkEditorPlugin({onEdit, onError, entryId}: {onEdit: () => void
     }, {tag: HISTORY_PUSH_TAG});
     close(); editor.focus();
   }
+  function embedVideo() {
+    const key = state?.key;
+    if (!key) return;
+    onEdit();
+    editor.update(() => {
+      const node = $getNodeByKey(key);
+      if (!$isLinkNode(node)) return;
+      const paragraph = $videoParagraph(node);
+      if (!paragraph) return;
+      const title = node.getTextContent(), url = normalizeContentUrl(node.getURL());
+      $replaceWithVideo(paragraph, url, normalizeContentUrl(title) === url ? '' : title);
+    }, {tag: HISTORY_PUSH_TAG});
+    close();
+    editor.focus();
+  }
   function removeLink() {
     if (!state?.key) return;
     const key = state.key; onEdit();
@@ -143,6 +191,7 @@ export function LinkEditorPlugin({onEdit, onError, entryId}: {onEdit: () => void
       {address ? <a className="editor-link-destination" href={address} title={address} target="_blank" rel="noopener noreferrer">{address}</a>
         : <span className="editor-link-destination">{address === null ? '正在读取地址…' : '链接内容暂不可用'}</span>}
       <button type="button" aria-label="修改链接" onMouseDown={event => event.preventDefault()} onClick={() => {dirtyUrl.current = false; setUrl(address || state.href); setState({...state, mode: 'edit'});}}>修改</button>
+      {state.canEmbed && <button type="button" onMouseDown={event => event.preventDefault()} onClick={embedVideo}>转为播放器</button>}
       <button type="button" aria-label="移除链接" onMouseDown={event => event.preventDefault()} onClick={removeLink}>移除</button>
     </div> : <form onSubmit={event => {event.preventDefault(); apply(state.href.startsWith('entry:') && !dirtyUrl.current ? state.href : url);}}>
       <strong>{state.key ? '修改链接' : '插入链接'}</strong>

@@ -32,7 +32,7 @@ export const installationSchema = z.object({
   version:z.literal(1),id:z.string(),node:z.string(),sitesRoot:z.string(),backupRoot:z.string(),
   defaultProgramId:z.string().optional(),
   programs:z.record(z.string(),z.object({root:z.string(),manifestHash:z.string()})),
-  sites:z.record(z.string(),z.object({root:z.string(),autostart:z.boolean().default(false),proxyOrigin:z.url().optional(),staticRoutes:z.array(staticRouteSchema).optional()})),
+  sites:z.record(z.string(),z.object({root:z.string(),adoption:z.string().optional(),autostart:z.boolean().default(false),proxyOrigin:z.url().optional(),staticRoutes:z.array(staticRouteSchema).optional()})),
 });
 export type Installation = z.infer<typeof installationSchema>;
 export function validateFeatures(features:FeatureId[]) {

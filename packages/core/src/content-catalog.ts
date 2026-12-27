@@ -69,7 +69,7 @@ function readDraftCatalog(store: Storage, input: Parameters<typeof queryDraftCat
   else if (input.status && input.status !== 'all')
     eq('p.entry_id IS NULL AND l.status=?', input.status);
   const order = queryOrder(input.sort);
-  const from = `FROM entry_list l LEFT JOIN published_entry_revisions p ON p.entry_id=l.id AND p.release_id=(SELECT value FROM state WHERE key='release')${clauses.length ? ' WHERE ' + clauses.join(' AND ') : ''}`;
+  const from = `FROM entry_list l LEFT JOIN current_entry_revisions p ON p.entry_id=l.id${clauses.length ? ' WHERE ' + clauses.join(' AND ') : ''}`;
   const total = (store.raw.prepare('SELECT COUNT(*) n ' + from).get(...args) as { n: number }).n;
   const selected = store.raw
     .prepare(

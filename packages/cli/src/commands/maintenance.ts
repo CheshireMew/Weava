@@ -1,15 +1,7 @@
-import { restoreBackup, verifyBackup } from '@weava/core';
+import { compactDatabase, withInstanceMaintenance, restoreBackup, verifyBackup, recoverRestore, selectedProgram, checkProgramUpgrade, applyProgramUpgrade, recoverProgramUpgrade, verifyProgram } from '@weava/core/maintenance';
+import { Site } from '@weava/core/site';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { Site, withInstanceMaintenance, recoverRestore } from '@weava/core';
-import { compactDatabase } from '../../../core/src/history-archive.ts';
-import {
-  selectedProgram,
-  checkProgramUpgrade,
-  applyProgramUpgrade,
-  recoverProgramUpgrade,
-  verifyProgram,
-} from '../../../core/src/programs.ts';
 import type { CliContext } from '../context.ts';
 
 export function registerMaintenanceCommands({
@@ -216,10 +208,10 @@ export function registerMaintenanceCommands({
   backup.command('recover').action(async () => output(await recoverRestore(root())));
   backup
     .command('create')
-    .option('--path <path>', '备份根目录', 'D:/Tools/weava/backups')
+    .option('--path <path>', '备份根目录，默认使用本站备份设置')
     .option('--wait')
     .action(async (opts) =>
-      output(await wait(await request('backup', { path: resolve(opts.path) }), !!opts.wait)),
+      output(await wait(await request('backup', opts.path ? { path: resolve(opts.path) } : {}), !!opts.wait)),
     );
   backup
     .command('verify')
@@ -228,8 +220,8 @@ export function registerMaintenanceCommands({
   backup
     .command('restore')
     .requiredOption('--path <path>')
-    .option('--backup-root <path>', '恢复前备份位置', 'D:/Tools/weava/backups')
+    .option('--backup-root <path>', '恢复前备份位置，默认使用本站备份设置')
     .action(async (opts) =>
-      output(await restoreBackup(resolve(opts.path), root(), resolve(opts.backupRoot))),
+      output(await restoreBackup(resolve(opts.path), root(), opts.backupRoot ? resolve(opts.backupRoot) : undefined)),
     );
 }

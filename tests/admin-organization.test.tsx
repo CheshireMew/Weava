@@ -7,7 +7,7 @@ import { EditSessionsProvider } from '../apps/admin/src/EditSessions.tsx';
 import SettingsPanel from '../apps/admin/src/SettingsPanel.tsx';
 import Operations from '../apps/admin/src/Operations.tsx';
 import { CommentSettings } from '../apps/admin/src/SiteSettingControls.tsx';
-import { SearchDataPanel } from '../apps/admin/src/SearchDataPanel.tsx';
+import { SearchDataPanel } from './fixtures/retired-admin/SearchDataPanel.tsx';
 import { AdminNavigation } from '../apps/admin/src/AdminNavigation.tsx';
 import {useTaxonomyEditor} from '../apps/admin/src/TaxonomyManager.tsx';
 
@@ -141,7 +141,7 @@ it('automatically applies taxonomy edits without a separate publish action', asy
   expect(host.querySelector('dialog[open]')).toBeNull();
   await click('基本信息'); await fill('名称', '修改后的站名'); await click('导航与分类');
   await autosave();
-  expect(mocks.api).toHaveBeenCalledWith('terms', { value: { ...term, label: '写作与表达' }, revision: 2 });
+  expect(mocks.api).toHaveBeenCalledWith('terms', { value: { ...term, label: '写作与表达' }, revision: 2, apply:true });
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ name: '修改后的站名' }), 1);
   expect(sequence).toEqual(['term', 'publish', 'settings']);
   expect(publish).toHaveBeenCalledTimes(1); expect(onError).not.toHaveBeenCalled();
@@ -262,4 +262,12 @@ it('keeps backups available when the content feature is disabled',async()=>{
   expect(host.querySelector('h1')?.textContent).toBe('备份');
   expect(host.querySelector('[role="tablist"]')).toBeNull();
   expect(host.textContent).toContain('创建备份');
+});
+
+it('does not offer disabled media or content operations in settings for an empty site',async()=>{
+ await render(<SettingsPanel row={settings} themes={[]} panels={[]} layouts={[]} save={save} onError={onError} contentEnabled={false} mediaEnabled={false}/>);
+ expect(host.textContent).not.toContain('选择图片');
+ await click('外观');
+ expect(mocks.api.mock.calls.some(([path])=>path==='entries')).toBe(false);
+ await click('导航');await click('添加导航');expect(host.textContent).not.toContain('选择内容');
 });

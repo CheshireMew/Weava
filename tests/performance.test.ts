@@ -1,3 +1,4 @@
+import {readCatalog} from '../packages/core/src/publication-pages.ts';
 import { afterEach, expect, it } from 'vitest';
 import { join, resolve } from 'node:path';
 import { readdirSync, writeFileSync,mkdirSync } from 'node:fs';
@@ -93,7 +94,8 @@ it('preserves in-flight collection readers during archival and rebuilds projecti
 it.each(['v17','v18'])('restores %s immutable manifests repeatedly without changing their catalogs',async(format)=>{
   const site=fixture(),row=site.saveEntry(entry('history','Original archived body'),null),first=site.publish(),db=site.store.raw;
   const manifest=JSON.parse((db.prepare('SELECT data FROM releases WHERE id=?').get(first.id) as any).data);
-  const catalog=JSON.parse((db.prepare('SELECT data FROM publication_objects WHERE key=?').get(manifest.catalogKey) as any).data);
+  const catalog=readCatalog(db,(db.prepare('SELECT data FROM publication_objects WHERE key=?').get(manifest.catalogKey) as any).data);
+  manifest.entryKeys=catalog.map(item=>item.key);
   for(const item of catalog){if(format==='v18')item.display=entryProjection(first.entries.find(entry=>entry.id===item.summary.id)!).display;else delete item.display;}
   const key=digest({kind:'catalog',value:catalog});db.prepare('INSERT OR IGNORE INTO publication_objects VALUES(?,?,?)').run(key,'catalog',JSON.stringify(catalog));manifest.catalogKey=key;
   const raw=JSON.stringify(manifest);db.prepare('UPDATE releases SET data=? WHERE id=?').run(raw,first.id);
@@ -189,7 +191,8 @@ it('migrates historical catalogs in bounded batches without rewriting immutable 
   const original=fixture();for(let i=0;i<72;i++)original.saveEntry(entry('legacy-'+i,'Migration substring'),null);
   const release=original.publish(),db=original.store.raw;
   const manifest=JSON.parse((db.prepare('SELECT data FROM releases WHERE id=?').get(release.id) as any).data);
-  const catalog=JSON.parse((db.prepare('SELECT data FROM publication_objects WHERE key=?').get(manifest.catalogKey) as any).data);
+  const catalog=readCatalog(db,(db.prepare('SELECT data FROM publication_objects WHERE key=?').get(manifest.catalogKey) as any).data);
+  manifest.entryKeys=catalog.map(item=>item.key);
   for(const item of catalog)delete item.display;
   const key=digest({kind:'catalog',value:catalog});db.prepare('INSERT OR IGNORE INTO publication_objects VALUES(?,?,?)').run(key,'catalog',JSON.stringify(catalog));manifest.catalogKey=key;
   db.prepare('UPDATE releases SET data=? WHERE id=?').run(JSON.stringify(manifest),release.id);

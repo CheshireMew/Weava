@@ -12,7 +12,7 @@ if (id === '--service') {
   try {
     const site = await runtime.database(),
       job = site.job(id);
-    if (['queued', 'running'].includes(job.status)) await runtime.executeJob(id);
+    if (['queued', 'running'].includes(job.status)) await runtime.executeJob(id, { supervised: true });
   } catch (error: any) {
     console.error(String(error.stack ?? error.message).slice(-8192));
     process.exitCode = 1;

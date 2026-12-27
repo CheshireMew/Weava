@@ -96,10 +96,10 @@ it('keeps late edits when a durable delete finishes and does not close a differe
  await act(async()=>workspace.navigation.adopt({...row,id:'other',value:{...row.value,id:'other',title:'Other editor'}}));
  await act(async()=>{finish!({status:'complete'});await deleting!;});expect(workspace.editor.record.id).toBe('other');
 });
-it('opens an empty article without saving it and remembers the chosen author across editor sessions',async()=>{
+it('keeps an untouched composer clean and persists author-only edits across editor sessions',async()=>{
  let workspace:any;const notify=vi.fn();
  const state={types:[{id:'post',value:{id:'post',pathPrefix:'/posts/'}}]};
- vi.mocked(api).mockImplementation(async(path:string):Promise<any>=>path.startsWith('entries/query')?{items:[],total:0,pages:0}:[]);
+ vi.mocked(api).mockImplementation(async(path:string,body?:any):Promise<any>=>path==='entry'?{id:body.value.id,revision:1,value:body.value}:path.startsWith('entries/query')?{items:[],total:0,pages:0}:[]);
  function Harness(){workspace=useContentWorkspace({state:contentWorkspaceFixture(state),receiveSchedules:vi.fn(),tab:'content',compact:false,busy:false,setError:vi.fn(),notify,refresh:async()=>{},task:vi.fn()});return <EntryOptionsBar model={workspace.editor.settings} placement="metadata"/>;}
  await act(async()=>root.render(<EditSessionsProvider><Harness/></EditSessionsProvider>));
  vi.mocked(api).mockClear();await act(async()=>workspace.library.newEntry('post'));
@@ -112,7 +112,8 @@ it('opens an empty article without saving it and remembers the chosen author acr
  });
  await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="关闭作者"]')!.click());
  await act(async()=>{await workspace.editor.persist();workspace.navigation.clear();});
- expect(vi.mocked(api).mock.calls.filter(([path])=>path==='entry'||path==='entries/create')).toHaveLength(0);
+ expect(vi.mocked(api).mock.calls.filter(([path])=>path==='entry'||path==='entries/create')).toHaveLength(1);
+ expect(api).toHaveBeenCalledWith('entry',expect.objectContaining({value:expect.objectContaining({author:'柴郡',title:''})}));
  await act(async()=>root.unmount());root=createRoot(host);
  await act(async()=>root.render(<EditSessionsProvider><Harness/></EditSessionsProvider>));await act(async()=>workspace.library.newEntry('post'));
  expect(workspace.editor.record.value.author).toBe('柴郡');expect(workspace.editor.dirty).toBe(false);
@@ -271,8 +272,8 @@ it('keeps edits made during publication and does not let an old completion close
  await act(async()=>workspace.navigation.adopt({...row,id:'another',value:{...row.value,id:'another'}}));
  await act(async()=>{complete({status:'complete'});await publishing!;});expect(workspace.editor.record.id).toBe('another');
 });
-it('offers and recovers a note that exists only in the browser after a new workspace opens',async()=>{
- const local={...row,id:'local-only',revision:0,value:{...row.value,id:'local-only',title:'Browser text',document:{version:1,format:'markdown',source:'Browser text'}}};
+it.each([0,17])('recovers a browser note with revision %i when the remote document is missing',async revision=>{
+ const local={...row,id:'local-only',revision,value:{...row.value,id:'local-only',title:'Browser text',document:{version:1,format:'markdown',source:'Browser text'}}};
  const copy={id:local.id,sessionId:'previous-window',capturedAt:1,updatedAt:1,record:local};
  const list=vi.spyOn(DraftRepository.prototype,'list').mockResolvedValue([copy] as any),read=vi.spyOn(DraftRepository.prototype,'read').mockResolvedValue([copy] as any),save=vi.spyOn(DraftRepository.prototype,'save').mockResolvedValue([copy] as any);
  vi.mocked(api).mockImplementation(async(path:string):Promise<any>=>{if(path.startsWith('entries/query'))return {items:[],total:0,pages:0};if(path.startsWith('entry/'))throw Object.assign(new Error('内容不存在。'),{status:404});return [];});
@@ -281,6 +282,45 @@ it('offers and recovers a note that exists only in the browser after a new works
  try{
   await act(async()=>root.render(<EditSessionsProvider><Harness/></EditSessionsProvider>));
   const recover=[...host.querySelectorAll('button')].find(button=>button.textContent==='恢复 Browser text')!;expect(recover).toBeDefined();
-  await act(async()=>recover.click());expect(workspace.editor.record.id).toBe(local.id);expect(workspace.editor.record.value.document.source).toBe('Browser text');expect(workspace.editor.dirty).toBe(true);expect(read).toHaveBeenCalledWith(local.id);
+  await act(async()=>recover.click());
+  if(revision){
+    expect(workspace.editor.record.id).not.toBe(local.id);
+    expect(workspace.editor.record.revision).toBe(0);
+    expect(workspace.editor.record.value.status).toBe('draft');
+  }else expect(workspace.editor.record.id).toBe(local.id);
+  expect(workspace.editor.record.value.document.source).toBe('Browser text');expect(workspace.editor.dirty).toBe(true);expect(read).toHaveBeenCalledWith(local.id);
  }finally{await act(async()=>root.render(null));list.mockRestore();read.mockRestore();save.mockRestore();}
+});
+
+it.each(['publishedAt','updatedAt'])('offers unsaved articles and reflects the only type’s %s order', async sort=>{
+ const local={...row,id:'local-article',revision:0,value:{...entry,id:'local-article',type:'post',title:'从未保存',document:{version:1,format:'markdown',source:'第一段'}}};
+ const copy={id:local.id,sessionId:'old',capturedAt:1,updatedAt:1,record:local};
+ const list=vi.spyOn(DraftRepository.prototype,'list').mockResolvedValue([copy] as any);
+ const read=vi.spyOn(DraftRepository.prototype,'read').mockResolvedValue([copy] as any);
+ const save=vi.spyOn(DraftRepository.prototype,'save').mockResolvedValue([copy] as any);
+ const discard=vi.spyOn(DraftRepository.prototype,'discard').mockResolvedValue([]);
+ vi.spyOn(DraftRepository.prototype,'acknowledge').mockResolvedValue([]);
+ vi.mocked(api).mockImplementation(async(path:string):Promise<any>=>{
+  if(path.startsWith('entries/query'))return {items:[],total:0,pages:0};
+  if(path.startsWith('entry/'))throw Object.assign(new Error('内容不存在。'),{status:404});
+  if(path==='entry')return {...local,revision:1};
+  return [];
+ });
+ let workspace:any;
+ const state=contentWorkspaceFixture({types:[{id:'post',value:{id:'post',label:'文章',pathPrefix:'/posts/',fields:[],admin:{sort}}}]});
+ function View(){workspace=useContentWorkspace({state,receiveSchedules:vi.fn(),tab:'content',compact:false,busy:false,setError:vi.fn(),notify:vi.fn(),refresh:vi.fn(),task:vi.fn()});return <ContentLibrary model={workspace.library}/>;}
+ try {
+  await act(async()=>root.render(<EditSessionsProvider><View/></EditSessionsProvider>));
+  expect(host.querySelector<HTMLSelectElement>('[aria-label="内容排序"]')!.value).toBe(sort);
+  expect(vi.mocked(api).mock.calls.some(([path])=>path.includes('sort='+sort))).toBe(true);
+  const count=list.mock.calls.length;
+  await act(async()=>window.dispatchEvent(new CustomEvent('weava-drafts-change',{detail:{id:local.id}})));
+  expect(list.mock.calls.length).toBe(count);expect(read).toHaveBeenCalledWith(local.id);
+  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='恢复 从未保存')!.click());
+  expect(workspace.editor.record.value.document.source).toBe('第一段');
+  expect(save).toHaveBeenCalled();
+  await act(async()=>workspace.editor.persist());
+  expect(workspace.editor.record.revision).toBe(1);
+  expect(discard).toHaveBeenCalledWith(copy);
+ } finally {await act(async()=>root.render(null));vi.restoreAllMocks();}
 });

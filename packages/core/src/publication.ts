@@ -15,6 +15,7 @@ import {
   projectPublicationTerms,
 } from './publication-projection.ts';
 import { projectPublicationRoutes } from './publication-routes.ts';
+import {applicationFor,clearApplication} from './settings-intent.ts';
 import { publicationSnapshot } from './publication-snapshot.ts';
 import { prepareReleaseStorage, writeReleaseStorage } from './publication-store.ts';
 import {
@@ -30,20 +31,49 @@ export { RetryablePublicationConflict, type PublicationSite } from './publicatio
 export function preparePublication(site: PublicationSite, options: PublishOptions = {}) {
   return site.store.raw.transaction(() => buildPublication(site, options))();
 }
-function buildPublication(site: PublicationSite, options: PublishOptions) {
+interface ImportSelection {
+  ids: string[];
+  withdrawIds?: string[];
+  settings: boolean;
+  routes?: string[];
+  label:string;
+}
+
+/** Offline import owns only the reviewed entries, settings and route keys.
+ * Keeping one release also avoids exposing an intermediate mixed version. */
+export function publishImport(site:PublicationSite, selection:ImportSelection) {
+  const {ids,withdrawIds,label}=selection;
+  const options:PublishOptions=ids.length || withdrawIds?.length
+    ? {scope:'entries',ids,withdrawIds,label} : {scope:'routes',label};
+  return site.store.raw.transaction(()=>{
+    const prepared=buildPublication(site,options,selection);
+    return commitPublication(site,prepared,options);
+  }).immediate();
+}
+function buildPublication(site: PublicationSite, options: PublishOptions, imported?:ImportSelection) {
   const context = publicationSnapshot(site, options);
   const { inputs, scope, previous, snapshot } = context;
+  if(imported?.settings && previous){
+    context.watch('settings');
+    context.settings=snapshot.settings.value;
+  }
+  if(imported && previous){
+    context.watch('type');
+    const used=new Set(snapshot.drafts.map(row=>row.value.type));
+    context.types=[...previous.types,...snapshot.types.filter(type=>used.has(type.id) && !previous.types.some(old=>old.id===type.id))];
+  }
+  if(imported?.routes?.length)context.watch('redirect',imported.routes);
   const time = now(),
     entries = projectPublicationEntries(context, options, time);
   const terms = projectPublicationTerms(site, context, entries);
   const settings =
-    !['entries', 'layouts', 'routes'].includes(scope) || !previous
+    imported?.settings || !['entries', 'layouts', 'routes'].includes(scope) || !previous
       ? projectSettingTerms(context.settings, terms)
       : context.settings;
   const paths = validatePublicationEntries(site, entries, settings, context.types);
   const redirects = projectPublicationRoutes(
     previous,
-    ['all', 'routes'].includes(scope) ? snapshot.aliases : {},
+    imported ? Object.fromEntries((imported.routes??[]).filter(key=>snapshot.aliases[key]).map(key=>[key,snapshot.aliases[key]])) : ['all', 'routes'].includes(scope) ? snapshot.aliases : {},
     entries,
     paths,
   );
@@ -61,9 +91,15 @@ function buildPublication(site: PublicationSite, options: PublishOptions) {
   validatePublicationRelease(site, release, entries, paths);
   if (options.failAt === 'validate') throw new WeavaError('测试：发布校验失败。');
   const before = new Map(previous?.entries.map((entry) => [entry.id, entry]) ?? []);
+  const previousTypes=new Map(previous?.types.map(type=>[type.id,type]));
+  const currentTypes=new Map(release.types.map(type=>[type.id,type]));
+  const affectedTypes=[...new Set([...previousTypes.keys(),...currentTypes.keys()])]
+    .filter(id=>digest(previousTypes.get(id)??null)!==digest(currentTypes.get(id)??null));
   const changes = {
     scope,
     baseReleaseId: previous?.id ?? null,
+    typesChanged: affectedTypes.length>0,
+    affectedTypes,
     settingsChanged: digest(previous?.settings ?? null) !== digest(settings),
     layoutsChanged: digest(previous?.layouts ?? builtInLayouts) !== digest(release.layouts),
     routesChanged: digest(previous?.redirects ?? {}) !== digest(redirects),
@@ -224,12 +260,13 @@ export function readPublicationCandidate(
     inputs: data.inputs,
   };
   assertPublicationCurrent(site, prepared);
-  for (const item of data.validations ?? []) {
-    const entry = prepared.release.entries.find((entry) => entry.id === item.id);
-    if (entry) restoreValidation(entry, item.value);
-  }
   if (prepared.release.entries.some((entry) => !entry))
     throw new WeavaError('候选内容已不可用，请重新查看发布内容。', 409);
+  const entries = new Map(prepared.release.entries.map(entry=>[entry.id,entry]));
+  for (const item of data.validations ?? []) {
+    const entry = entries.get(item.id);
+    if (entry) restoreValidation(entry, item.value);
+  }
   // Application validators can depend on external state and must not be skipped by caching.
   for (const validate of site.publicationValidators) validate(prepared.release);
   return prepared;
@@ -259,6 +296,7 @@ export function commitPublication(
       assertPublicationCurrent(site, prepared);
       site.store.assertTask();
       guard?.();
+      if(applicationFor(site.store,options)) clearApplication(site.store);
       writeReleaseStorage(site.store.raw, storage);
       if (options.failAt === 'commit') throw new WeavaError('测试：发布提交失败。');
       site.store.setState('release', release.id);

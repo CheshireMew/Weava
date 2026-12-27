@@ -3,33 +3,43 @@ import type { Entry, Revision } from '@weava/contracts';
 import type { EditSession } from './edit-session.ts';
 import { drafts } from './draft-repository.ts';
 import { saveLocalDraft, type LocalDraft } from './local-drafts.ts';
-import { hasDraftContent } from './entry-draft-content.ts';
 
 export function useEntryDrafts(reference: RefObject<EditSession<Revision<Entry>> | null>) {
   const localDraftSince = useRef(0);
   const lastLocalDraft = useRef<Revision<Entry> | null>(null);
+  const recoveryTarget = useRef<string | null>(null);
   const recoveryOrigin = useRef<LocalDraft | null>(null);
   const [pendingDrafts, setPendingDrafts] = useState<LocalDraft[]>([]);
   useEffect(() => {
     let active = true;
-    const load = () => {
-      void drafts()
-        .list()
-        .then(
-          (copies) => {
-            if (active) setPendingDrafts(copies);
-          },
-          () => {},
-        );
+    let queue = Promise.resolve();
+    // Apply notifications in arrival order, including those received during initial load.
+    const load = (event?: Event) => {
+      const detail = (event as CustomEvent<{id?:string;copies?:LocalDraft[]}> | undefined)?.detail;
+      const id = detail?.id;
+      queue = queue.then(async () => {
+        if (!active) return;
+        const rows = id ? detail?.copies ?? await drafts().read(id) : await drafts().list();
+        if (active) setPendingDrafts(previous => id
+          ? [...previous.filter(copy=>copy.record.id!==id), ...rows]
+          : rows);
+      }).catch(() => {});
+    };
+    const storage = (event:StorageEvent) => {
+      if (!event.key || event.key==='weava-drafts:v2') load();
+      else if (event.key.startsWith('weava-draft-session:v1:') && event.newValue) {
+        try { load(new CustomEvent('weava-drafts-change',{detail:{id:decodeURIComponent(event.key.split(':').at(-1)!)}})); }
+        catch { load(); }
+      }
     };
     load();
     window.addEventListener('weava-drafts-change', load);
-    window.addEventListener('storage', load);
+    window.addEventListener('storage', storage);
     window.addEventListener('focus', load);
     return () => {
       active = false;
       window.removeEventListener('weava-drafts-change', load);
-      window.removeEventListener('storage', load);
+      window.removeEventListener('storage', storage);
       window.removeEventListener('focus', load);
     };
   }, []);
@@ -45,8 +55,9 @@ export function useEntryDrafts(reference: RefObject<EditSession<Revision<Entry>>
   }
   function saved(snapshot: Revision<Entry>, unchanged: boolean) {
     const origin = recoveryOrigin.current;
-    if (origin?.record.id === snapshot.id) {
+    if (origin && recoveryTarget.current === snapshot.id && unchanged) {
       recoveryOrigin.current = null;
+      recoveryTarget.current = null;
       void drafts()
         .discard(origin)
         .catch((error) => setDraftNotice(error.message));
@@ -68,7 +79,7 @@ export function useEntryDrafts(reference: RefObject<EditSession<Revision<Entry>>
   }
   useEffect(() => {
     const session = reference.current!;
-    if (!dirty || !record || !hasDraftContent(record)) {
+    if (!dirty || !record) {
       localDraftSince.current = 0;
       const local = lastLocalDraft.current;
       lastLocalDraft.current = null;
@@ -82,7 +93,7 @@ export function useEntryDrafts(reference: RefObject<EditSession<Revision<Entry>>
     const local = setTimeout(
       () => {
         localDraftSince.current = 0;
-        if (session.dirty && session.record && hasDraftContent(session.record)) {
+        if (session.dirty && session.record) {
           lastLocalDraft.current = session.record;
           void drafts()
             .save(session.record)
@@ -102,7 +113,7 @@ export function useEntryDrafts(reference: RefObject<EditSession<Revision<Entry>>
     const session = reference.current!;
     const leave = () => {
       try {
-        if (session.dirty && session.record && hasDraftContent(session.record)) {
+        if (session.dirty && session.record) {
           lastLocalDraft.current = session.record;
           saveLocalDraft(session.record, localStorage, Date.now(), drafts().sessionId);
         }
@@ -113,8 +124,7 @@ export function useEntryDrafts(reference: RefObject<EditSession<Revision<Entry>>
       if (
         document.visibilityState === 'hidden' &&
         session.dirty &&
-        session.record &&
-        hasDraftContent(session.record)
+        session.record
       ) {
         lastLocalDraft.current = session.record;
         void drafts()
@@ -130,6 +140,7 @@ export function useEntryDrafts(reference: RefObject<EditSession<Revision<Entry>>
   }, [reference]);
   return {
     recoveryOrigin,
+    recoveryTarget,
     pendingDrafts,
     restoreLocal,
     setRestoreLocal,

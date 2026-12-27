@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { uuid } from '../../runtime-common/src/identity.ts';
+import {pageSchema} from './publication-pages.ts';
 import { SCHEMA_VERSION } from './schema-version.ts';
 import { migrateMediaPolicy, repairArchivedMediaPolicy } from './media-policy-migration.ts';
 import { storeRelease, loadRelease } from './publication-store.ts';
@@ -229,5 +230,18 @@ export function migrateStorage(db: Database.Database, root: string, previousVers
     // Passwords may now use a parameterized scrypt record. Older runtimes must
     // not reopen this database and misinterpret it as the legacy salt:key form.
     db.exec("INSERT INTO schema_migrations VALUES(21,strftime('%Y-%m-%dT%H:%M:%fZ','now'))");
+  }).immediate();
+  if(version.v<22)db.transaction(()=>{
+    pageSchema(db);
+    // A settings edit can supersede an in-flight settings command. The
+    // publication lane still admits only one running publisher.
+    db.exec(`DROP INDEX IF EXISTS one_publication;
+      CREATE UNIQUE INDEX one_publication ON jobs(operation)
+        WHERE operation='publish' AND status IN ('queued','running') AND json_extract(data,'$.payload.applicationId') IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS one_running_publication ON jobs(operation)
+        WHERE operation='publish' AND status='running';
+      CREATE UNIQUE INDEX IF NOT EXISTS one_pending_application ON jobs(operation)
+        WHERE operation='publish' AND status='queued' AND json_extract(data,'$.payload.applicationId') IS NOT NULL;`);
+    db.exec("INSERT INTO schema_migrations VALUES(22,strftime('%Y-%m-%dT%H:%M:%fZ','now'))");
   }).immediate();
 }

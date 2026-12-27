@@ -1,8 +1,9 @@
+import { Site } from '@weava/core/site';
+import { extension } from '@weava/core/extensions';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, cpSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { build } from 'esbuild';
-import { Site, extension } from '@weava/core';
 import { convertCryptoLibrary } from './library.ts';
 import { installCryptoSource } from './crypto-source.ts';
 import {repairCryptoLibrary} from './library-repair.ts';

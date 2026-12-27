@@ -1,6 +1,6 @@
 import {normalizePath} from './paths.ts';
 
-import {prepareEntryCandidate} from './content-validation.ts';
+import {assertContentBlocks,prepareEntryCandidate} from './content-validation.ts';
 import type {EntryReferences} from './content-validation.ts';
 
 import {now,digest} from '../../runtime-common/src/identity.ts';
@@ -8,7 +8,7 @@ import {now,digest} from '../../runtime-common/src/identity.ts';
 import {attachTerms} from './taxonomy.ts';
 
 
-import {typeSchema,WeavaError,type Entry,type ContentType,blockDefinitions,fieldDefinitionIssues,fieldIssues,effectiveFields,contentBlockIssues,isReservedContentPath} from '@weava/contracts';
+import {typeSchema,WeavaError,type Entry,type ContentType,blockDefinitions,fieldDefinitionIssues,fieldIssues,effectiveFields,isReservedContentPath} from '@weava/contracts';
 import type {Site} from './site.ts';
 export class SiteContent {
   constructor(
@@ -58,11 +58,7 @@ export class SiteContent {
       if(value.type!==type.id)continue;
       const row = { id: value.id, value };
       try {
-        if (row.value.kind === 'content') {
-          const blocked = contentBlockIssues(row.value.blocks, type);
-          if (blocked.length)
-            throw new WeavaError(blocked.map((issue) => issue.message).join('；'), 400, blocked);
-        }
+        if (row.value.kind === 'content') assertContentBlocks(row.value.blocks, type);
         const issues = fieldIssues(definitions, row.value.fields, {
           reference: (id) => candidateEntries.get(id)??this.site.store.get('entry',id)?.value,
         });

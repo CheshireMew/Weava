@@ -1,7 +1,6 @@
+import { contentIconName, importedPageMetadata } from '@weava/core/migration';
 import { load } from 'cheerio';
 import { schemaTypes, type Block, type Entry, type Settings, type ContentType } from '@weava/contracts';
-import { contentIconName } from '../../core/src/content-icons.ts';
-import {importedPageMetadata} from '../../core/src/imported-seo.ts';
 import {cryptoBrandAssets,repairCryptoPresentation} from './library-presentation.ts';
 
 /** One-time adapter. The reusable theme has no knowledge of this source site. */

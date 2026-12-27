@@ -7,7 +7,11 @@ export interface DraftChange {row?:DraftRow;remove?:string[]}
 export interface DraftDatabase {read(id:string):Promise<DraftRow|undefined>;readAll():Promise<DraftRow[]>;transact(id:string,change:(row:DraftRow|undefined,metadata:DraftMeta[])=>DraftChange):Promise<LocalDraft[]>}
 const request=<T>(item:IDBRequest<T>)=>new Promise<T>((resolve,reject)=>{item.onsuccess=()=>resolve(item.result);item.onerror=()=>reject(item.error);});
 let channel:BroadcastChannel|undefined;
-function announce(){if(typeof window==='undefined')return;window.dispatchEvent(new Event('weava-drafts-change'));channel?.postMessage('changed');}
+function announce(id:string,copies:LocalDraft[]){
+  if(typeof window==='undefined')return;
+  window.dispatchEvent(new CustomEvent('weava-drafts-change',{detail:{id,copies}}));
+  channel?.postMessage({id});
+}
 export class IndexedDraftDatabase implements DraftDatabase {
   private connection?:Promise<IDBDatabase>;
   private open(){return this.connection??=new Promise<IDBDatabase>((resolve,reject)=>{
@@ -58,7 +62,7 @@ export class DraftRepository {
       });
       // The old recovery copy is retired only after the replacement transaction commits.
       if(this.legacy)for(const copy of old)acknowledgeLocalDrafts(copy.record,this.legacy,copy.sessionId??'legacy');
-      if(notify)announce();
+      if(notify)announce(id,result);
       return result;
     });
     this.tail=work.then(()=>{},()=>{});return work;
@@ -86,7 +90,7 @@ export class DraftRepository {
 let repository:DraftRepository|undefined;
 export function drafts(){
   if(!repository){let legacy:Storage|undefined;try{legacy=localStorage;}catch{}repository=new DraftRepository(new IndexedDraftDatabase(),legacy);
-    if(typeof window!=='undefined'&&typeof window.BroadcastChannel==='function'){channel=new window.BroadcastChannel('weava-authoring');channel.onmessage=()=>window.dispatchEvent(new Event('weava-drafts-change'));}
+    if(typeof window!=='undefined'&&typeof window.BroadcastChannel==='function'){channel=new window.BroadcastChannel('weava-authoring');channel.onmessage=event=>window.dispatchEvent(new CustomEvent('weava-drafts-change',{detail:{id:event.data?.id}}));}
   }
   return repository;
 }

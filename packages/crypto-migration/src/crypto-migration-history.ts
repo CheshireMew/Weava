@@ -1,10 +1,10 @@
+import { type Site } from '@weava/core/site';
 import { join } from 'node:path';
 import { parse as yaml } from 'yaml';
 import { walk } from '../../runtime-common/src/files.ts';
 import { digest, now } from '../../runtime-common/src/identity.ts';
 import type { MigrationIssue } from './crypto-migration-records.ts';
 import { read, type CryptoMigrationSource } from './crypto-migration-source.ts';
-import type { Site } from '../../core/src/site.ts';
 export function importCryptoHistory(
   site: Site,
   input: CryptoMigrationSource,

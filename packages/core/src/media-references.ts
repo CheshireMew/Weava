@@ -4,19 +4,32 @@ import { referencedLayouts } from './layouts.ts';
 import { load } from 'cheerio';
 import { visitMarkdown } from './document-inspection.ts';
 
+/** Stored rows and archive lines contain serialized documents. Decode before parsing HTML or Markdown. */
+export function storedMediaReferences(data: unknown) {
+  if (typeof data !== 'string') return mediaReferencesIn(data);
+  let value: unknown;
+  try { value = JSON.parse(data); }
+  catch { value = data; } // Legacy plain-text archive records.
+  return mediaReferencesIn(value);
+}
+
 /** One file identity for authored URLs, rendered HTML, history and usage reports. */
-export function mediaReferencesIn(value: unknown): Set<string> {
+export function mediaReferencesIn(value: unknown, domain?: string): Set<string> {
+  // Only the destination site can establish ownership of an absolute URL.
+  // History scans without a known origin remain conservative for deletion checks.
+  const base = new URL(domain || 'https://weava.invalid/');
   const paths = new Set<string>();
   const add = (value: string) => {
     try {
       // Resolve dot segments, spaces and URL escapes as a browser does before authorization.
-      const url = new URL(value, 'https://weava.invalid/');
+      const url = new URL(value, base);
+      if (domain && url.origin !== base.origin) return;
       if (/^\/media\//i.test(url.pathname)) paths.add(mediaIdentity(url.pathname));
     } catch { /* Invalid addresses cannot identify a served file. */ }
   };
   const scan = (text: string) => {
-    if (/^(?:https?:\/\/[^/]+)?\/media\/[^<>"\r\n]+$/i.test(text.trim())) { add(text.trim()); return; }
-    for (const match of text.matchAll(/\/media\/[^"'<>\\\s)\]}]+/gi)) add(match[0]);
+    if (/^(?:(?:https?:)?\/\/[^/]+)?\/media\/[^<>"\r\n]+$/i.test(text.trim())) { add(text.trim()); return; }
+    for (const match of text.matchAll(/(?:(?:[a-z][a-z0-9+.-]*:)?\/\/|\/media\/)[^"'<>\\\s)\]}]+/gi)) add(match[0]);
   };
   const html = (source: string) => {
     const $ = load(source, null, false);
@@ -69,5 +82,5 @@ export function entryMediaReferences(
     entry.blocks,
     entry.fields,
     catalog ? referencedLayouts(entry, catalog) : [],
-  ]);
+  ], catalog?.settings?.domain);
 }

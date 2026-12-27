@@ -16,7 +16,7 @@ export async function protectedUpgrade(home: string, root: string, id: string, p
     if (context.unchanged === true) return context;
     const attempt = createUpgradeAttempt(context);
     try {
-      if (!context.wasRunning) await requestHost(home, 'start', { id });
+      if (!context.wasRunning && !options.check) await requestHost(home, 'start', { id });
       const preparation = await prepareUpgrade(attempt);
       if (options.check) return { checked: true, passed: preparation.report.passed, accepted: !preparation.report.passed, report: preparation.reportFile, approval: preparation.approval, oldSiteStopped: false };
       const probe = await enterUpgradeMaintenance(attempt, preparation);

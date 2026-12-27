@@ -1,11 +1,11 @@
-import {lazy, Suspense, useEffect, useState} from 'react';
+import {Suspense, useEffect, useState} from 'react';
 import {Dialog} from '../Dialog.tsx';
 import {LoadingState} from '../LoadingState.tsx';
 import {useSelectors} from '../Selectors.tsx';
 import {api} from '../api.ts';
 import {normalizeContentUrl, safeContentUrl, type WritingSnippet} from '@weava/contracts';
 import {createPortal} from 'react-dom';
-const Editor = lazy(() => import('../Editor.tsx').then(module => ({default: module.Editor})));
+import {NestedEditor as Editor} from './NestedEditor.tsx';
 export type WritingInsert = 'button' | 'footnote' | 'details';
 export function WritingInsertDialog({kind, selected = '', onInsert, onClose}: {kind: WritingInsert; selected?: string; onInsert: (value: {title: string; url: string; source: string}) => void; onClose: () => void}) {
   const selectors = useSelectors(), [title, setTitle] = useState(kind === 'details' ? '展开补充内容' : selected), [url, setUrl] = useState(''), [source, setSource] = useState(''), [error, setError] = useState('');

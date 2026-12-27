@@ -1,20 +1,10 @@
+import { Site } from '@weava/core/site';
+import { withInstanceMaintenance } from '@weava/core/maintenance';
+import { writeWordpressStatisticsExportScript, extractWordpressStatistics, readWordpressStatistics, inspectWordpressStatistics, planWordpressStatistics, importWordpressStatistics, migrateWordPress, migrateWordPressViews, migrateWordPressRoutes, importWordPressWxr } from '@weava/core/migration';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
-import {
-  Site,
-  withInstanceMaintenance,
-  writeWordpressStatisticsExportScript,
-  extractWordpressStatistics,
-  readWordpressStatistics,
-  inspectWordpressStatistics,
-  planWordpressStatistics,
-  importWordpressStatistics,
-} from '@weava/core';
 import { migrateCrypto } from '../../../crypto-migration/src/migrate.ts';
 import { convertCryptoSite } from '../../../crypto-migration/src/convert.ts';
-import { migrateWordPress, migrateWordPressViews } from '../../../core/src/migrate-wordpress.ts';
-import { migrateWordPressRoutes } from '../../../core/src/migrate-wordpress-routes.ts';
-import { importWordPressWxr } from '../../../core/src/wordpress-wxr.ts';
 import type { CliContext } from '../context.ts';
 
 export function registerMigrationCommands({

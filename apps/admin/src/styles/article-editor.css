@@ -57,7 +57,7 @@
   .article-editor .editor-toolbar-slot > .format-toolbar { justify-content: flex-start; }
   .article-editor .format-toolbar .toolbar-divider { margin-inline: 5px; }
   .article-editor .writing { padding: 20px var(--writing-inset) 64px; }
-  .article-editor .title-input { font-size: 32px; }
+  .article-editor .title-input { min-height: 44px; font-size: 32px; }
   .article-editor .visual-editor, .article-editor .editor-placeholder { font-size: 18px; line-height: 1.65; }
   .article-editor .entry-metadata + [data-field-path] { margin-top: 20px; }
   .article-editor .editor-settings-toggle { bottom: 14px; right: 14px; }

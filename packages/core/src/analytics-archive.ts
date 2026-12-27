@@ -1,9 +1,11 @@
+import {recordAnalyticsResult} from './job-receipts.ts';
 import Database from 'better-sqlite3';
 import {createHash,randomUUID} from 'node:crypto';
 import {existsSync,mkdirSync,statSync,statfsSync} from 'node:fs';
 import {join} from 'node:path';
 import {WeavaError} from '@weava/contracts';
 import {digestFile} from './file-io.ts';
+import {analyticsFile} from './archive-integrity.ts';
 import {validDay} from './analytics-dates.ts';
 export function analyticsArchiveSchema(db:Database.Database){db.exec(`
   CREATE TABLE IF NOT EXISTS analytics_archives(id TEXT PRIMARY KEY,path TEXT NOT NULL,created_at TEXT NOT NULL,before_date TEXT NOT NULL,review TEXT NOT NULL UNIQUE,hash TEXT NOT NULL,bytes INTEGER NOT NULL,events INTEGER NOT NULL,views INTEGER NOT NULL,clicks INTEGER NOT NULL,restored_at TEXT);
@@ -28,7 +30,7 @@ function readArchivePreview(db:Database.Database,before:string,clock:number){
   const totals=db.prepare("SELECT COALESCE(SUM(kind='view'),0) views,COALESCE(SUM(kind='click'),0) clicks FROM events WHERE ts<?").get(cutoff) as {views:number;clicks:number};
   return {before,cutoff,review:hash.digest('hex'),events:counts.events,context:counts.event_context,activity:counts.page_activity,views:totals.views,clicks:totals.clicks,estimatedBytes:payloadBytes*2+65536};
 }
-export function archiveAnalytics(db:Database.Database,root:string,before:string,review:string,budgetBytes=1073741824){
+export function archiveAnalytics(db:Database.Database,root:string,before:string,review:string,budgetBytes=1073741824,jobId?:string){
   const previous=db.prepare('SELECT id,path,bytes,events,views,clicks FROM analytics_archives WHERE review=? AND restored_at IS NULL').get(review) as {id:string;path:string;bytes:number;events:number;views:number;clicks:number}|undefined;
   if(previous)return {...previous,path:join(root,'archives','analytics',previous.id+'.sqlite')};
   const folder=join(root,'archives','analytics');mkdirSync(folder,{recursive:true});
@@ -79,7 +81,7 @@ export function archiveAnalytics(db:Database.Database,root:string,before:string,
     db.prepare('DELETE FROM page_activity WHERE view_id IN (SELECT id FROM events WHERE ts<?)').run(plan.cutoff);
     db.prepare('DELETE FROM events WHERE ts<?').run(plan.cutoff);
     db.prepare('INSERT INTO analytics_archives VALUES(?,?,?,?,?,?,?,?,?,?,NULL)').run(id,path,createdAt,before,review,hash,bytes,plan.events,plan.views,plan.clicks);
-    return {id,path,bytes,events:plan.events,views:plan.views,clicks:plan.clicks};
+    return recordAnalyticsResult(db,jobId,{id,path,bytes,events:plan.events,views:plan.views,clicks:plan.clicks});
     }).immediate();}finally{db.exec('DETACH DATABASE prepared_archive');}
 }
 export function listAnalyticsArchives(db:Database.Database){return db.prepare('SELECT id,path,created_at createdAt,before_date before,bytes,events,views,clicks,restored_at restoredAt FROM analytics_archives ORDER BY created_at DESC').all() as {id:string;path:string;createdAt:string;before:string;bytes:number;events:number;views:number;clicks:number;restoredAt:string|null}[];}
@@ -100,16 +102,44 @@ export function archivedAnalyticsDays(db:Database.Database,start:string,end:stri
     FROM analytics_archive_days d JOIN analytics_archives a ON a.id=d.archive_id WHERE a.restored_at IS NULL AND d.day>=? AND d.day<=? GROUP BY d.day,d.path ORDER BY d.day DESC,d.path LIMIT 50 OFFSET ?`).all(start,end,(page-1)*50) as {day:string;path:string;views:number;clicks:number;visitors:number;sessions:number}[];
   return {start,end,page,pages:Math.ceil(count/50),total:count,items};
 }
-export function restoreAnalyticsArchive(db:Database.Database,root:string,id:string){
+/** Verify delayed retries against the same archive catalog snapshot as the insert.
+ * Current visits never open an archive. Only probed ids are read, via archive_event_id. */
+export function archivedRetryIds(db:Database.Database,root:string,batch:any[],clock:number,windowMs:number) {
+  const seen=new Set<string>();
+  const delayed=batch.filter(item=>item&&['view','click','event'].includes(item.kind)&&/^[\w-]{10,100}$/.test(item.id??''))
+    .map(item=>({id:String(item.id),ts:Date.parse(item.ts)}))
+    .filter(row=>row.ts>=clock-windowMs && row.ts<=clock-86400000);
+  if(!delayed.length)return seen;
+  const first=new Date(Math.min(...delayed.map(row=>row.ts))).toISOString().slice(0,10);
+  const archives=db.prepare('SELECT id,before_date FROM analytics_archives WHERE restored_at IS NULL AND before_date>?').all(first) as {id:string;before_date:string}[];
+  for(const {id,before_date} of archives) {
+    if(!/^[a-f0-9-]{36}$/.test(id))throw new WeavaError('统计归档编号无效。');
+    const ids=delayed.filter(row=>row.ts<Date.parse(before_date+'T00:00:00Z')&&!seen.has(row.id)).map(row=>row.id);
+    if(!ids.length)continue;
+    const archive=new Database(join(root,'archives','analytics',id+'.sqlite'),{readonly:true,fileMustExist:true});
+    try{
+      const find=archive.prepare('SELECT 1 FROM events WHERE id=?');
+      for(const eventId of ids)if(find.get(eventId))seen.add(eventId);
+    }finally{archive.close();}
+  }
+  return seen;
+}
+export function restoreAnalyticsArchive(db:Database.Database,root:string,id:string,jobId?:string){
   const row=db.prepare('SELECT * FROM analytics_archives WHERE id=?').get(id) as {id:string;path:string;hash:string;restored_at:string|null}|undefined;
   if(!row)throw new WeavaError('统计归档不存在。',404);if(row.restored_at)return {id,restored:true};
-  if(!/^[a-f0-9-]{36}$/.test(id))throw new WeavaError('归档编号无效。');
-  const path=join(root,'archives','analytics',id+'.sqlite');if(!existsSync(path)||digestFile(path)!==row.hash)throw new WeavaError('统计归档文件缺失或校验失败。');
+  const path=analyticsFile(root,id,row.hash);
   db.prepare('ATTACH DATABASE ? AS archived_stats').run(path);
   try{return db.transaction(()=>{
-    const collisions=(db.prepare('SELECT COUNT(*) n FROM events e JOIN archived_stats.events a ON a.id=e.id').get() as {n:number}).n;if(collisions)throw new WeavaError('归档与当前明细存在重复编号，未覆盖当前数据。',409);
-    db.exec('INSERT INTO events SELECT * FROM archived_stats.events;INSERT INTO event_context SELECT * FROM archived_stats.event_context;INSERT INTO page_activity SELECT * FROM archived_stats.page_activity;');
+    const conflict=db.prepare(`SELECT 1 FROM archived_stats.events a JOIN events e ON a.id=e.id
+ WHERE (a.kind,a.ts,a.path,a.visitor,a.session,a.url,a.label,a.zone,a.referrer,a.release_id)
+ IS NOT (e.kind,e.ts,e.path,e.visitor,e.session,e.url,e.label,e.zone,e.referrer,e.release_id) LIMIT 1`).get();
+ if(conflict)throw new WeavaError('归档与当前明细存在重复编号，未覆盖当前数据。',409);
+    db.exec(`INSERT OR IGNORE INTO events SELECT * FROM archived_stats.events;
+ INSERT OR IGNORE INTO event_context SELECT * FROM archived_stats.event_context;
+ INSERT INTO page_activity SELECT * FROM archived_stats.page_activity WHERE true ON CONFLICT(view_id) DO UPDATE SET
+ last_seen=MAX(last_seen,excluded.last_seen),active_ms=MAX(active_ms,excluded.active_ms),scroll=MAX(scroll,excluded.scroll),
+ closed=CASE WHEN last_seen<excluded.last_seen THEN excluded.closed ELSE closed END;`);
     db.prepare('DELETE FROM analytics_archive_visitors WHERE archive_id=?').run(id);db.prepare('DELETE FROM analytics_archive_sessions WHERE archive_id=?').run(id);
-    db.prepare("UPDATE analytics_archives SET restored_at=?,review=review||':restored:'||id WHERE id=?").run(new Date().toISOString(),id);return {id,restored:true};
+    db.prepare("UPDATE analytics_archives SET restored_at=?,review=review||':restored:'||id WHERE id=?").run(new Date().toISOString(),id);return recordAnalyticsResult(db,jobId,{id,restored:true});
   }).immediate();}finally{db.exec('DETACH DATABASE archived_stats');}
 }

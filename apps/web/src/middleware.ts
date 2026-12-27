@@ -47,6 +47,7 @@ const serve = defineMiddleware(async (context, next) => {
 });
 export const onRequest = defineMiddleware(async (context, next) => {
   let response: Response;
+  let rendered: string | undefined;
   const admin =
     isAdminPage(context.url.pathname, site.auth.adminPath()) ||
     context.url.pathname.startsWith('/_admin/');
@@ -113,10 +114,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
       });
       const headers = new Headers(response.headers);
       headers.delete('Content-Length');
+      rendered = html;
       response = new Response(html, { status: response.status, headers });
     }
     if (!cached && context.request.method === 'GET')
-      await publicResponses.remember(cacheKey, response);
+      await publicResponses.remember(cacheKey, response, Date.now(), rendered);
   } catch (error) {
     if (!(error instanceof WeavaError)) console.error('Request failed', error);
     response = new Response(
@@ -151,8 +153,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     /html|xml|text\/plain/i.test(response.headers.get('content-type') ?? '') &&
     !/private|no-store/i.test(response.headers.get('cache-control') ?? '')
   ) {
-    const body = await response.clone().text();
-    response = conditionalPublicResponse(context.request, response, body);
+    response = conditionalPublicResponse(context.request, response);
   }
   recordCrawlerPage(context, response, { site, analytics, features }, admin, programAsset);
   return compressResponse(context, response);

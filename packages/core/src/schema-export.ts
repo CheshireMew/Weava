@@ -19,17 +19,17 @@ function fieldsSchema(fields: FieldDefinition[]): z.ZodType {
   return z.object(properties).passthrough();
 }
 const jsonSchema = (schema: z.ZodType) => z.toJSONSchema(schema, { unrepresentable: 'any', io: 'input' });
-export function siteSchema(site: Site) {
+export function siteSchema(site: Pick<Site, 'fieldWidgets' | 'store'>) {
   const types = site.store.list('type').map((row) => ({ id: row.id, revision: row.revision, definition: row.value, schema: jsonSchema(entrySchema.extend({ type: z.literal(row.id), fields: fieldsSchema(effectiveFields(row.value.fields, site.fieldWidgets)) })) }));
   return { version: 1, schemas: { Entry: jsonSchema(entrySchema), ContentType: jsonSchema(typeSchema), ContentView: jsonSchema(contentViewSchema), CreationTemplate: jsonSchema(creationTemplateSchema), MediaGroup: jsonSchema(mediaGroupSchema) }, types,
     rules: { conditions: 'Hidden fields retain values and skip validation; evaluate definition.condition using sibling data.', references: 'IDs must satisfy referenceTypes/referenceFilters; publication checks the selected public revision.', concurrency: 'Update requests require the revision returned by the last read. 409 requires rereading and resolving the conflict.', publication: 'Saving creates a working revision. Publish requires a separate frozen publication review.' } };
 }
-export function siteOpenApi(site: Site) {
+export function siteOpenApi(site: Pick<Site, 'fieldWidgets' | 'settings' | 'store'>) {
   const schemas = siteSchema(site);
   return authoringOpenApi(site.settings().value.name, site.settings().value.domain, { ...schemas.schemas, ...Object.fromEntries(schemas.types.map((type) => ['Entry_' + type.id, type.schema])) });
 }
 
-export function siteTypes(site: Site) {
+export function siteTypes(site: Pick<Site, 'store'>) {
   const scalar = (field: FieldDefinition): string => {
     const value = field.type === 'group' ? shape(field.fields ?? []) : field.type === 'number' ? 'number' : field.type === 'boolean' ? 'boolean' : field.type === 'select' && field.options?.length ? field.options.map((option) => JSON.stringify(option)).join(' | ') : 'string';
     return field.multiple ? '(' + value + ')[]' : value;

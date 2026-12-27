@@ -3,7 +3,7 @@ import { join, dirname,basename,resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { inside, json, canonical } from './state.ts';
 
-export {repairSiteBuildLink} from '../../core/src/build-links.ts';
+export {repairSiteBuildLink} from '../../runtime-common/src/build-links.ts';
 
 /** Rebuild only manifest-owned junctions. Never traverse or modify their old targets. */
 export function repairProgramLinks(root:string,archiveRoot:string) {

@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { WeavaError } from '../../contracts/src/errors.ts';
 import { canonicalPath as canonical } from './paths.ts';
 
+import {pendingImport} from './import-files.ts';
 interface LeaseRow { id: string; pid: number; role: 'writer' | 'maintenance' }
 interface Maintenance { root: string; id: string; owner?: string }
 const context = new AsyncLocalStorage<Maintenance>();
@@ -50,6 +51,7 @@ export function acquireInstanceWriter(root: string): InstanceWriter {
   try {
     db.transaction(() => {
       const maintenance = active(db).find((row) => row.role === 'maintenance');
+      if(!permit && existsSync(pendingImport(root)))throw new WeavaError('迁移曾中断，请先重新执行原迁移以恢复文件。',409);
       if (maintenance && maintenance.id !== permit?.id) throw new WeavaError('站点正在离线维护，请等待维护结束后重试。', 409);
       db.prepare("INSERT INTO leases VALUES(?,?,'writer')").run(id, process.pid);
     }).immediate();

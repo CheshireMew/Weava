@@ -4,7 +4,7 @@ import {digest} from '../../runtime-common/src/identity.ts';
 import {normalizePath} from './paths.ts';
 import {siteRoutes} from './site-routes.ts';
 export interface RedirectEdit { source: string; target: string; entryId?: string; disabled?: boolean; revision: number | null }
-export function redirectRecords(site: Site) {
+export function redirectRecords(site: Pick<Site, 'release' | 'store'>) {
   const saved = new Map(site.store.list('redirect').map((row) => [row.id, row]));
   for (const [id, value] of Object.entries(site.release()?.redirects ?? {})) if (!saved.has(id)) saved.set(id, { id, value, revision: null as any, updatedAt: '' });
   return [...saved.values()];
@@ -15,7 +15,7 @@ function normalized(value: string, source = false) {
   if (url.hash || !source && url.search || source && url.search && (url.pathname !== '/' || !/^\?(p|page_id)=\d+$/.test(url.search))) throw new WeavaError('来源仅支持路径或原 WordPress 编号，目标请使用站内路径。');
   return normalizePath(url.pathname) + url.search;
 }
-export function previewRedirects(site: Site, input: { items: RedirectEdit[] }) {
+export function previewRedirects(site: Pick<Site, 'auth' | 'release' | 'root' | 'store'>, input: { items: RedirectEdit[] }) {
   if (!Array.isArray(input.items) || !input.items.length || input.items.length > 500) throw new WeavaError('每次请提交 1～500 条别名。');
   const records = new Map(redirectRecords(site).map((row) => [row.id, row.value]));
   const seen = new Set<string>();
@@ -52,7 +52,7 @@ export function previewRedirects(site: Site, input: { items: RedirectEdit[] }) {
   }
   return { items, review: digest({ items, release: release?.id }) };
 }
-export function saveRedirects(site: Site, input: { items: RedirectEdit[]; review: string }) {
+export function saveRedirects(site: Pick<Site, 'auth' | 'release' | 'root' | 'store'>, input: { items: RedirectEdit[]; review: string }) {
   return site.store.raw.transaction(() => {
     const preview = previewRedirects(site, input);
     if (!input.review || preview.review !== input.review) throw new WeavaError('别名预检已变化，请重新检查。', 409);

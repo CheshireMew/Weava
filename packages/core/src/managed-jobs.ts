@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { WeavaError, type Job } from '@weava/contracts';
 import type { Site } from './site.ts';
 import type { JobContext } from './job-context.ts';
+import { appendTerminalLog } from './job-logs.ts';
 import { jobHandler } from './job-operations.ts';
 
 /** Business execution is identical in reusable processes and supervised one-shot workers. */
@@ -37,24 +38,19 @@ export async function executeManagedJob(
       site.jobStore.assertTask();
       site.updateJob(job.id, { status: 'complete', message: '已完成。', result });
     }
-    log({ status: 'complete', jobId: job.id, operation: job.operation });
+    appendTerminalLog(site.root, site.job(job.id));
     return result;
   } catch (error: any) {
     const current = site.job(job.id);
     // Never turn a committed publication/import into a failure because its response was lost.
     if (current.status === 'complete') return current.result;
-    const terminal = site.updateJob(job.id, {
+    const resolved=site.updateJob(job.id, {
       status: current.cancelRequestedAt ? 'cancelled' : 'failed',
       message: error.message,
       errorStatus: error instanceof WeavaError ? error.status : 400,
       errorDetails: error instanceof WeavaError ? error.details : undefined,
     });
-    log({
-      status: terminal.status,
-      operation: job.operation,
-      jobId: job.id,
-      message: String(error.stack ?? error.message).slice(-8192),
-    });
+    if(resolved.status==='complete')return resolved.result;
     throw error;
   } finally {
     if (previousId === undefined) delete process.env.WEAVA_JOB_ID;

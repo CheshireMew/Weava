@@ -4,12 +4,13 @@ import type { Block, Release, PublishedEntry, Entry } from '@weava/contracts';
 import { plain, tokens } from './documents.ts';
 import { rememberPrivateMedia } from './media-policy.ts';
 import { indexPublishedRevisions } from './list-index.ts';
-import { loadRelease,publishedObjectKey, publishedMetadata, publishedHasBlocks, publishedResponsePath, publishedMedia, publishedCollections } from './release-reader.ts';
+import { loadRelease,publishedLocation,publishedValidation,publishedObjectKey, publishedMetadata, publishedHasBlocks, publishedResponsePath, publishedMedia, publishedCollections } from './release-reader.ts';
 import {entryProjection,writeEntryProjection,prepareCatalog,writeCatalog} from './publication-catalog.ts';
 import { publicationDependencies,entryDependencies,validationSnapshot } from './publication-validation.ts';
 import { entryMediaReferences, mediaReferencesIn } from './media-references.ts';
 import { referencedLayouts } from './layouts.ts';
 import {BoundedCache} from './cache.ts';
+import {attachPages,indexPages,hasPageSchema,pageSize} from './publication-pages.ts';
 import {htmlSearchText} from './content-text.ts';
 
 const keyOf = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -74,12 +75,17 @@ export function prepareReleaseStorage(db: Database.Database, release: Release,in
   const hasSourceCache=!!db.prepare("SELECT 1 FROM sqlite_master WHERE name='publication_search_sources'").get();
   const sourceLookup=hasSourceCache?db.prepare('SELECT s.search_key FROM publication_search_sources s JOIN publication_search_keys k ON k.key=s.search_key WHERE s.entry_key=? AND s.dependency_key=?'):undefined;
   const activeRelease=(db.prepare("SELECT value FROM state WHERE key='release'").get() as {value:string}|undefined)?.value??'';
-  const activeSearch=db.prepare('SELECT 1 FROM publication_members WHERE object_key=? AND release_id=?');
+  const paged=hasPageSchema(db),units:string[]=[];
+  const locations=release.entries.map(publishedLocation);
+  const activeSearch=new Set((db.prepare(paged
+    ? 'SELECT m.object_key FROM publication_sources s JOIN publication_members m ON m.release_id=s.source WHERE s.release_id=?'
+    : 'SELECT object_key FROM publication_members WHERE release_id=?'
+  ).all(activeRelease) as {object_key:string}[]).map(row=>row.object_key));
   for (const [position, entry] of release.entries.entries()) {
     const retainedKey=publishedObjectKey(entry),key=retainedKey??object(db,'entry',entry);
     manifest.entryKeys.push(key);
     const hasBlocks=publishedHasBlocks(entry);
-    const layouts=referencedLayouts(entry,release),layoutKey=keyOf(layouts.map(layout=>{let value=layoutKeys.get(layout);if(!value){value=keyOf(layout);layoutKeys.set(layout,value);}return value;}));
+    const layouts=referencedLayouts(entry,release),layoutKey=keyOf([release.settings.domain,layouts.map(layout=>{let value=layoutKeys.get(layout);if(!value){value=keyOf(layout);layoutKeys.set(layout,value);}return value;})]);
     const mediaKey=key+':'+layoutKey,priorMedia=publishedMedia(entry);
     let paths=priorMedia?.layouts===layoutKey?priorMedia.paths:cache.media.get(mediaKey);
     if(!paths){paths=[...entryMediaReferences(entry,release)];cache.media.set(mediaKey,paths,mediaKey.length*2+JSON.stringify(paths).length*2);}
@@ -91,7 +97,7 @@ export function prepareReleaseStorage(db: Database.Database, release: Release,in
     let searchKey=(sourceLookup?.get(key,dependencyKey) as {search_key:string}|undefined)?.search_key;
     const previousSearchKey=searchKey;
     let searchText='';
-    if(!searchKey||!retainedKey||!activeSearch.get(searchKey,activeRelease)){
+    if(!searchKey||!retainedKey||!activeSearch.has(searchKey)){
       const cacheKey=key+':'+dependencyKey,known=cache.search.get(cacheKey);
       if(known){searchKey=known.key;searchText=known.text;}
       else{
@@ -101,11 +107,28 @@ export function prepareReleaseStorage(db: Database.Database, release: Release,in
       }
       if(hasSourceCache&&searchKey!==previousSearchKey)sources.push({entryKey:key,dependencyKey,searchKey});
     }
-    members.push({entryId:entry.id,position,searchKey,searchText,indexable:entry.indexable&&entry.visibility!=='private'});
+    const indexable=entry.indexable&&entry.visibility!=='private';
+    members.push({entryId:entry.id,position,searchKey,searchText,indexable});
+    if(paged)units.push('@'+keyOf([key,searchKey,entry.visibility==='private',paths,entry.revisionId??0,indexable]));
     media.push({entryId:entry.id,paths:new Set(paths),private:entry.visibility==='private'});
   }
-  manifest.catalogKey=object(db,'catalog',catalog);
-  return {release,objects,members,sources,media,projections,catalog,catalogKey:manifest.catalogKey,catalogWrite:includeCatalog?prepareCatalog(db,manifest.catalogKey,catalog):undefined,manifest:JSON.stringify(manifest),globalMedia:mediaReferencesIn([release.settings,referencedLayouts(undefined,release)])};
+  const index=paged?indexPages(units,locations):undefined;
+  if(index&&catalog.length>pageSize){
+    const pages:string[]=[];
+    for(const {start,units} of index){
+      const first=locations[start];
+      const reusable=first?.slot===0 && first.size===units.length && units.every((_,slot)=>{
+        const i=start+slot,entry=release.entries[i],position=locations[i];
+        return position?.page===first.page && position.slot===slot &&
+          publishedMedia(entry)?.layouts===catalog[i].media.layouts &&
+          publishedValidation(entry)?.key===catalog[i].validation?.key;
+      });
+      pages.push(reusable?first.page:object(db,'catalog-page',catalog.slice(start,start+units.length)));
+    }
+    manifest.catalogKey=object(db,'catalog',{pages});
+    manifest.entryKeys=[];
+  }else manifest.catalogKey=object(db,'catalog',catalog);
+  return {pages:index,release,objects,members,sources,media,projections,catalog,catalogKey:manifest.catalogKey,catalogWrite:includeCatalog?prepareCatalog(db,manifest.catalogKey,catalog):undefined,manifest:JSON.stringify(manifest),globalMedia:mediaReferencesIn([release.settings,referencedLayouts(undefined,release)],release.settings.domain)};
 }
 export function writeReleaseStorage(db: Database.Database, prepared:ReturnType<typeof prepareReleaseStorage>, updateExisting=false,activateCatalog=true){
   const {release,objects,members,sources,media,projections,catalogWrite,manifest,globalMedia}=prepared;
@@ -117,14 +140,26 @@ export function writeReleaseStorage(db: Database.Database, prepared:ReturnType<t
   }
   if(sources.length){const source=db.prepare('INSERT OR REPLACE INTO publication_search_sources VALUES(?,?,?)');for(const row of sources)source.run(row.entryKey,row.dependencyKey,row.searchKey);}
   const member=db.prepare('INSERT INTO publication_members(release_id,object_key,entry_id,position) VALUES(?,?,?,?)'),indexed=db.prepare('INSERT OR IGNORE INTO publication_search_keys(key) VALUES(?)'),fts=db.prepare('INSERT INTO publication_fts(object_key,tokens) VALUES(?,?)');
-  for(const row of members){member.run(release.id,row.searchKey,row.entryId,row.position);if(row.indexable&&indexed.run(row.searchKey).changes)fts.run(row.searchKey,row.searchText);}
   if(updateExisting)db.prepare('UPDATE releases SET data=? WHERE id=?').run(manifest,release.id);
   else db.prepare('INSERT INTO releases VALUES(?,?,?)').run(release.id,manifest,release.createdAt);
   const pub=db.prepare('INSERT OR IGNORE INTO public_media_paths VALUES(?,?)');
   const refs=db.prepare("SELECT 1 FROM sqlite_master WHERE name='publication_entry_media'").get()?db.prepare('INSERT OR IGNORE INTO publication_entry_media VALUES(?,?,?)'):undefined;
-  for(const row of media){if(row.private)rememberPrivateMedia(db,row.paths);else for(const path of row.paths)pub.run(release.id,path);for(const path of row.paths)refs?.run(release.id,row.entryId,path);}
+  const revision=prepared.pages?db.prepare('INSERT INTO published_entry_revisions VALUES(?,?,?)'):undefined;
+  function writeUnit(i:number,source:string){
+    const row=members[i],item=media[i];
+    member.run(source,row.searchKey,row.entryId,prepared.pages?0:row.position);
+    if(row.indexable&&indexed.run(row.searchKey).changes)fts.run(row.searchKey,row.searchText);
+    revision?.run(source,row.entryId,release.entries[i].revisionId??0);
+    if(item.private)rememberPrivateMedia(db,item.paths);
+    else for(const path of item.paths)pub.run(source,path);
+    for(const path of item.paths)refs?.run(source,item.entryId,path);
+  }
+  if(prepared.pages)attachPages(db,release.id,prepared.pages,writeUnit);
+  else {
+    for(const i of members.keys())writeUnit(i,release.id);
+    indexPublishedRevisions(db,release);
+  }
   for(const path of globalMedia)pub.run(release.id,path);
-  indexPublishedRevisions(db,release);
 }
 export function storeRelease(db: Database.Database, release: Release, updateExisting = false) {
   writeReleaseStorage(db,prepareReleaseStorage(db,release),updateExisting);
@@ -132,6 +167,7 @@ export function storeRelease(db: Database.Database, release: Release, updateExis
 /** Restore source manifests byte-for-byte; indexes are independent derivatives. */
 export function restoreReleaseStorage(db:Database.Database,raw:string){
   const original=JSON.parse(raw),prepared=prepareReleaseStorage(db,loadRelease(db,raw),false);
+  for(const [key,value] of prepared.objects)if(value.kind==='catalog'||value.kind==='catalog-page')prepared.objects.delete(key);
   if(original.catalogKey&&original.catalogKey!==prepared.catalogKey){
     prepared.objects.delete(prepared.catalogKey);
     prepared.catalogKey=original.catalogKey;
@@ -157,7 +193,7 @@ export function searchRelease(db: Database.Database, release: Release, query: st
       }finally{index.close();}
     }
     return db.prepare(`SELECT m.entry_id id FROM publication_fts f JOIN publication_members m ON m.object_key=f.object_key
-    WHERE publication_fts MATCH ? AND m.release_id=? ORDER BY rank,m.position`).all(match, release.id) as { id: string }[];
+    JOIN publication_sources s ON s.source=m.release_id WHERE publication_fts MATCH ? AND s.release_id=? ORDER BY rank,s.page_no,s.slot,m.position`).all(match, release.id) as { id: string }[];
   })();
   const entries = new Map(release.entries.filter((entry) => entry.visibility !== 'private' && entry.indexable && !(entry.kind === 'page' && /\/page\/\d+\/$/.test(entry.path))).map((entry) => [entry.id, entry]));
   return found.sort((a,b)=>Number(entries.get(b.id)?.kind==='content')-Number(entries.get(a.id)?.kind==='content')).flatMap(({ id }) => {

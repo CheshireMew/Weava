@@ -27,7 +27,7 @@ export function SeoFields({ value, onChange }: { value: Entry; onChange: (patch:
     </div>
   </details>;
 }
-export function SiteSeoFields({ value, onChange }: { value: Settings; onChange: (patch: Partial<Settings>) => void }) {
+export function SiteSeoFields({ value, onChange, mediaEnabled=true }: { mediaEnabled?:boolean; value: Settings; onChange: (patch: Partial<Settings>) => void }) {
   const selectors = useSelectors(), seo = value.seo ?? {};
   const templates = seo.templates ?? {};
   const valid = seoTemplatesSchema.safeParse(templates);
@@ -36,7 +36,7 @@ export function SiteSeoFields({ value, onChange }: { value: Settings; onChange: 
     <summary>搜索和分享默认值</summary>
     <div className="site-logo"><span>默认分享图</span>
       {(seo.image || value.logo) && <img src={seo.image || value.logo} alt="默认分享图" />}
-      <button type="button" onClick={async () => { const media = await selectors.media('image'); if (media) onChange({ seo: { ...seo, image: media.url } }); }}>选择图片</button>
+      {mediaEnabled && <button type="button" onClick={async () => { const media = await selectors.media('image'); if (media) onChange({ seo: { ...seo, image: media.url } }); }}>选择图片</button>}
       {seo.image && <button type="button" onClick={() => onChange({ seo: { ...seo, image: undefined } })}>恢复自动选择</button>}
     </div>
     <p className="seo-preview-detail">文章没有图片时才使用默认分享图。未设置时会尝试使用网站标志。</p>

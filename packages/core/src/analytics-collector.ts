@@ -7,9 +7,11 @@ import { collectSearch } from './analytics-discovery.ts';
 import type { AnalyticsGeo } from './analytics-geo.ts';
 import { AnalyticsIngress } from './analytics-ingress.ts';
 import { normalizePath } from './paths.ts';
+import {archivedRetryIds} from './analytics-archive.ts';
+const retryWindow=7*86400000;
 export class AnalyticsCollector {
   private ingress: AnalyticsIngress;
-  constructor(private raw: Database.Database, root: string, private geo: AnalyticsGeo) { this.ingress = new AnalyticsIngress(raw, root); }
+  constructor(private raw: Database.Database, private root: string, private geo: AnalyticsGeo) { this.ingress = new AnalyticsIngress(raw, root); }
   collect(value: any, agent: string, allowed: Set<string>, context: AnalyticsContext = {}) {
     try { return this.collectBatch(value, agent, allowed, context); }
     catch (error: any) {
@@ -37,6 +39,7 @@ export class AnalyticsCollector {
     );
     const country = this.geo.country(context.ip);
     this.raw.transaction(() => {
+      const clock=Date.now(),archived=archivedRetryIds(this.raw,this.root,batch,clock,retryWindow);
       for (const item of batch) {
         if (
           !item ||
@@ -53,7 +56,7 @@ export class AnalyticsCollector {
         }
         if (!allowed.has(path) && !(path === '/search/' && ['view', 'click', 'event', 'search', 'search-click', 'pulse'].includes(item.kind))) continue;
         const ts = Date.parse(item.ts);
-        if (!Number.isFinite(ts) || ts > Date.now() + 300000 || ts < Date.now() - 7 * 86400000)
+        if (!Number.isFinite(ts) || ts > clock + 300000 || ts < clock - retryWindow || archived.has(item.id))
           continue;
         if (!/^[\w-]{10,100}$/.test(item.id ?? '')) continue;
         const visitor = String(item.visitor || 'anonymous-' + item.id).slice(0, 100),

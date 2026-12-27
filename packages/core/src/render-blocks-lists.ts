@@ -4,7 +4,7 @@ import { collectionPageUrl, paginatedCollection } from './collection-pages.ts';
 import { pageLinks, queryEntries } from './query.ts';
 import { cards } from './render-cards.ts';
 import type { BlockRenderContext, BlockRenderer } from './render-context.ts';
-import { wordpressArchivePage } from './wordpress-archives.ts';
+import { listOptions } from './list-options.ts';
 function renderCollection(context: BlockRenderContext): string {
   const { b, p, release, entry, options, t } = context;
   const paginated = paginatedCollection(b), url = options.url ?? new URL(entry?.path ?? '/', release.settings.domain);
@@ -21,39 +21,11 @@ function renderCollection(context: BlockRenderContext): string {
 function renderContentList(context: BlockRenderContext): string {
   const { p, release, entry, options, t } = context;
 
-  const key = String(p.pageKey || 'page');
-  const page =
-    key === 'page' && options.url
-      ? (wordpressArchivePage(entry, options.url) ??
-        Number(options.url.searchParams.get(key) ?? 1))
-      : Number(options.url?.searchParams.get(key) ?? 1);
-  const fields = { ...p.fields };
-  const definitions =
-    release.types
-      .find((type) => type.id === p.contentType)
-      ?.fields.filter((field) => field.filterable) ?? [];
-  if (p.filters === 'show')
-    for (const field of definitions) {
-      const value = options.url?.searchParams.get('field.' + field.key);
-      if (value) fields[field.key] = value;
-    }
-  const result = queryEntries(
-    release.entries,
-    {
-      kind: 'content',
-      type: p.contentType,
-      author: p.author,
-      category: p.category,
-      tag: p.tag,
-      query: p.query,
-      sort: p.sort,
-      fields,
-      page,
-      pageSize: Math.max(1, Math.min(100, Number(p.limit) || 24)),
-    },
-    release.types,
-    release.terms,
-  );
+  const {key, query} = listOptions(p, entry, options.url);
+  const definitions = release.types
+    .find(type => type.id === p.contentType)?.fields.filter(field => field.filterable) ?? [];
+  const result = queryEntries(release.entries, query, release.types, release.terms);
+  const page = result.page;
   const controls =
     p.filters === 'show' && definitions.length
       ? `<form class="content-filters" method="get">${[

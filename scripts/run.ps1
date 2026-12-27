@@ -8,8 +8,14 @@ if ($WeavaArguments.Count -gt 0 -and $WeavaArguments[0] -eq 'start') {
 }
 $frameworkRoot = Split-Path -Parent $PSScriptRoot
 $installationHint = Join-Path $frameworkRoot 'dist\installation.json'
-$installationRoot = if ($env:WEAVA_INSTALLATION) { $env:WEAVA_INSTALLATION } elseif (Test-Path -LiteralPath $installationHint) { (Get-Content -LiteralPath $installationHint -Raw | ConvertFrom-Json).root } else { $null }
-$developerOperation = @($WeavaArguments | Where-Object { $_ -in @('build', 'dev', 'init') }).Count -gt 0
+$installationRoot = if ($env:WEAVA_INSTALLATION) { $env:WEAVA_INSTALLATION } elseif (Test-Path -LiteralPath $installationHint) { (Get-Content -LiteralPath $installationHint -Raw -Encoding UTF8 | ConvertFrom-Json).root } else { $null }
+$developerOperation = $false
+for ($i = 0; $i -lt $WeavaArguments.Count; $i++) {
+  if ($WeavaArguments[$i] -in @('--site','--url','--installation')) { $i++; continue }
+  if ($WeavaArguments[$i].StartsWith('-')) { continue }
+  $developerOperation = $WeavaArguments[$i] -in @('build', 'dev', 'init')
+  break
+}
 if ($installationRoot -and !$developerOperation) {
     & (Join-Path $installationRoot 'weava.cmd') @WeavaArguments
     exit $LASTEXITCODE

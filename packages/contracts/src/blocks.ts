@@ -239,6 +239,8 @@ export const blockDefinitions: Record<string, BlockDefinition> = {
   navigation: { label: '网站导航', fields: [], schema: props({}) },
 };
 
+export const blockTypes = Object.keys(blockDefinitions);
+
 export function validateBlockProps(
   type: string,
   value: Record<string, any>,

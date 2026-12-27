@@ -1,8 +1,8 @@
+import { type Site } from '@weava/core/site';
+import { pageMetadata } from '@weava/core/seo';
+import { ExtensionManager } from '@weava/core/extensions';
 import {isDeepStrictEqual} from 'node:util';
 import type {Entry} from '@weava/contracts';
-import type {Site} from '../../core/src/site.ts';
-import {pageMetadata} from '../../core/src/seo.ts';
-import {ExtensionManager} from '../../core/src/extension-manager.ts';
 import {convertCryptoLibrary} from './library.ts';
 import {repairCryptoPresentation,cryptoBrandAssets} from './library-presentation.ts';
 import {existsSync,mkdirSync,writeFileSync} from 'node:fs';

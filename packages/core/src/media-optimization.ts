@@ -1,3 +1,4 @@
+import {directWrite,type CommitWrite} from './job-receipts.ts';
 import { isUploadFormat, WeavaError } from '@weava/contracts';
 import sharp from 'sharp';
 import { inside } from '../../runtime-common/src/paths.ts';
@@ -31,7 +32,7 @@ export function queueMediaOptimization(site: MediaOptimizationSource, id: string
   });
 }
 
-export async function optimizeMedia(site: MediaOptimizationSource, id: string, jobId?: string) {
+export async function optimizeMedia(site: MediaOptimizationSource, id: string, jobId?: string,commit:CommitWrite=directWrite) {
   const row = site.media.get(id);
   if (!row) throw new WeavaError('媒体不存在。', 404);
   try {
@@ -47,10 +48,10 @@ export async function optimizeMedia(site: MediaOptimizationSource, id: string, j
     );
     if (jobId && site.jobStore.job(jobId).cancelRequestedAt)
       throw new WeavaError('图片优化已取消，原图仍可使用。');
-    return site.media.updateOptimization(id, {
+    return commit(()=>site.media.updateOptimization(id, {
       derivatives,
       optimization: { status: (metadata.pages ?? 1) > 1 ? 'skipped' : 'complete' },
-    });
+    }));
   } catch (error: any) {
     site.media.updateOptimization(id, { optimization: { status: 'failed', error: error.message } });
     throw error;

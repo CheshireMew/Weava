@@ -8,7 +8,7 @@ import { termTrail } from './TermPicker.tsx';
 import { useManagedRecord } from './EditSessions.tsx';
 
 type TermRecord = { id: string; revision: number | null; value: Term };
-export function useTaxonomyEditor(rows: TermRecord[], refresh: () => Promise<any>, apply?: () => void) {
+export function useTaxonomyEditor(rows: TermRecord[], refresh: () => Promise<any>, apply?: (job?:import('@weava/contracts/api').ApiOutput<'job'>) => void) {
   const [busy, setBusy] = useState(false);
   const [refreshError,setRefreshError]=useState('');
   const reload=()=>refresh().then(()=>setRefreshError(''),error=>setRefreshError('分类与标签已保存，列表刷新失败：'+error.message));
@@ -16,9 +16,10 @@ export function useTaxonomyEditor(rows: TermRecord[], refresh: () => Promise<any
     const label = record.value.label.trim();
     if (!label) throw new Error('请填写分类或标签名称。');
     const slug = record.value.slug.trim() || label.replace(/[/?#\\\s]+/g, '-');
-    const saved = await api('terms', { value: { ...record.value, label, slug }, revision: record.revision });
+    const saved = await api('terms', { value: { ...record.value, label, slug }, revision: record.revision, apply:true });
+    apply?.(saved.application);
     return saved;
-  }, '分类与标签', { saved:()=>{apply?.();void reload();},autosave: { ready: record => !!record.value.label.trim() && !!(record.value.slug.trim() || record.value.label.replace(/[/?#\\\s]+/g, '-')) } });
+  }, '分类与标签', { saved:()=>{void reload();},autosave: { ready: record => !!record.value.label.trim() && !!(record.value.slug.trim() || record.value.label.replace(/[/?#\\\s]+/g, '-')) } });
   useEffect(() => {
     const current = managed.session.record;
     if (current?.revision != null) {

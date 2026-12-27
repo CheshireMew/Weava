@@ -1,10 +1,10 @@
 #!/usr/bin/env node
+import { selectedProgram } from '@weava/core/maintenance';
 import { Command } from 'commander';
 import { resolve, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { registerDiagnostics } from './diagnostics/index.ts';
-import { selectedProgram } from '../../core/src/programs.ts';
 import { createCliContext } from './context.ts';
 import { registerContentCommands } from './commands/content.ts';
 import { registerRuntimeCommands } from './commands/runtime.ts';

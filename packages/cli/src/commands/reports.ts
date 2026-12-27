@@ -1,12 +1,7 @@
+import { pullSearchData, planSearchData } from '@weava/core/seo';
+import { wordpressStatisticsSources, wordpressStatisticsReport, verifyWordpressStatistics } from '@weava/core/migration';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
-import {
-  pullSearchData,
-  planSearchData,
-  wordpressStatisticsSources,
-  wordpressStatisticsReport,
-  verifyWordpressStatistics,
-} from '@weava/core';
 import type { CliContext } from '../context.ts';
 
 export function registerReportsCommands({

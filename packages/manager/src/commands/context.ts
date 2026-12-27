@@ -13,18 +13,27 @@ export function managerContext(cli: Command) {
     pickSite(home(), id ?? cli.opts().site ?? 'demo', verifyFiles);
   const start = (id?: string, foreground = false, port?: number) => {
     const site = pick(id, false);
-    return startSite(home(), site, foreground, port, (result) => {
-      if (cli.opts().human)
-        console.log(
-          startMessage(
-            site.root,
-            site.id,
-            result.port ?? port ?? descriptor(site.root).port,
-            foreground,
-          ),
-        );
-      else output(result);
-    });
+    const origin = cli.opts().url;
+    const server = origin
+      ? {
+          origin: new URL(origin).origin,
+          backupRoot: process.env.WEAVA_BACKUP_ROOT ?? site.install.backupRoot,
+        }
+      : undefined;
+    return startSite(
+      home(),
+      site,
+      foreground,
+      port,
+      (result) => {
+        if (cli.opts().human)
+          console.log(
+            startMessage(site.root, site.id, result.port ?? descriptor(site.root).port, foreground),
+          );
+        else output(result);
+      },
+      server,
+    );
   };
   const transition = (
     id?: string,

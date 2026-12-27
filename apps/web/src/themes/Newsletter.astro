@@ -10,8 +10,8 @@ import { site, analytics, features } from '../runtime.ts';
 import type { Engagement } from '@weava/core/engagement';
 import { imageAttributes } from '@weava/core/media';
 import { renderFields, articleOutline, renderNavigation, layoutFor } from '@weava/core/render';
-import { selectEntries, paginate, pageLinks } from '@weava/core/content';
-import { wordpressArchivePage } from '@weava/core/publication';
+import { paginate, pageLinks } from '@weava/core/content';
+import { newsletterPage } from '@weava/core/publication';
 import ArticleActions from './ArticleActions.astro';
 import ArticleBody from './ArticleBody.astro';
 import { featuredEntries, recommendedEntries, feedLinks } from '@weava/core/render';
@@ -72,11 +72,7 @@ const isListing = !!listBlock;
 const sort = Astro.url.searchParams.get('sort') === 'popular' ? 'popular' : 'latest';
 const ordered = sort === 'popular' ? popular : posts;
 const grid = sort === 'popular' ? popular.slice(0, 9) : posts.slice(5, 14);
-const matching = isListing ? selectEntries(ordered, { kind: 'content', type: listBlock?.props.contentType, author: listBlock?.props.author,
-  category: listBlock?.props.category, tag: listBlock?.props.tag, query: listBlock?.props.query,
-  fields: listBlock?.props.fields }, release.types, release.terms) : [];
-const listingPage = paginate(matching,
-  isListing ? wordpressArchivePage(entry, Astro.url) ?? Number(Astro.url.searchParams.get('page') ?? /\/page\/([1-9]\d*)\/$/.exec(Astro.url.pathname)?.[1] ?? 1) : 1, Math.min(100, Number(listBlock?.props.limit) || 24));
+const listingPage = entry && listBlock ? newsletterPage(release, entry, listBlock, Astro.url, ordered) : paginate([], 1, 24);
 const listing = listingPage.items;
 const listingUrl=new URL(Astro.url);
 if(isListing&&!entry?.source?.wordpressArchive)listingUrl.pathname=listingUrl.pathname.replace(/page\/[1-9]\d*\/$/,'');

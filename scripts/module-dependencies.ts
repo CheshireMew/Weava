@@ -21,9 +21,7 @@ export function moduleDependencies(file: string, source: string): Dependency[] {
     const visit = (node: any) => {
       if (!node || typeof node !== 'object') return;
       if (
-        ['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration'].includes(
-          node.type,
-        ) &&
+        ['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration'].includes(node.type) &&
         node.source
       ) {
         const typeOnly =
@@ -37,10 +35,7 @@ export function moduleDependencies(file: string, source: string): Dependency[] {
       }
       if (node.type === 'ImportExpression') add(node.source?.value, 'dynamic');
       if (node.type === 'TSImportType')
-        add(
-          node.argument?.value ?? node.parameter?.value ?? node.parameter?.literal?.value,
-          'type',
-        );
+        add(node.argument?.value ?? node.parameter?.value ?? node.parameter?.literal?.value, 'type');
       if (node.type === 'JSXOpeningElement' && node.name?.name === 'script')
         for (const attr of node.attributes ?? [])
           if (attr.name?.name === 'src') add(attr.value?.value, 'static');
@@ -98,6 +93,7 @@ const serviceBoundaries = new Set(
     'image-variants',
     'job-runner',
     'task-runtime',
+    'job-supervisor',
     'managed-jobs',
   ].map((name) => 'packages/core/src/' + name + '.ts'),
 );
@@ -135,12 +131,18 @@ function resolveDependency(file: string, specifier: string, paths: Set<string>) 
         base + '.ts',
         base + '.tsx',
         base + '.astro',
+        base + '.js',
         base + '/index.ts',
         base.replace(/\.js$/, '.ts'),
       ].find((path) => paths.has(path))
     : undefined;
 }
-export function checkModuleSource(file: string, source: string, paths: Set<string>) {
+export function checkModuleSource(
+  file: string,
+  source: string,
+  paths: Set<string>,
+  includeDeferred = false,
+) {
   checkServiceAccess(file, source);
   const dependencies = moduleDependencies(file, source),
     targets: string[] = [];
@@ -158,7 +160,9 @@ export function checkModuleSource(file: string, source: string, paths: Set<strin
         !target.startsWith('packages/runtime-common/') &&
         !target.startsWith('packages/contracts/')) ||
       (file.startsWith('packages/core/') &&
-        !['packages/core/','packages/contracts/','packages/runtime-common/'].some(root=>target.startsWith(root))) ||
+        !['packages/core/', 'packages/contracts/', 'packages/runtime-common/'].some((root) =>
+          target.startsWith(root),
+        )) ||
       (file.startsWith('apps/admin/') &&
         !target.startsWith('apps/admin/') &&
         !target.startsWith('packages/contracts/') &&
@@ -166,11 +170,16 @@ export function checkModuleSource(file: string, source: string, paths: Set<strin
     )
       throw new Error('模块依赖方向错误（' + kind + '）：' + file + ' → ' + target);
     if (
-      file.startsWith('apps/web/') && target.startsWith('packages/core/') &&
+      (file.startsWith('apps/web/') ||
+        file.startsWith('packages/cli/') ||
+        file.startsWith('packages/crypto-migration/')) &&
+      target.startsWith('packages/core/') &&
       (!specifier.startsWith('@weava/core/') || !target.startsWith('packages/core/src/api/'))
     )
       throw new Error('应用应通过核心公开接口访问业务服务：' + file + ' → ' + specifier);
-    if (kind === 'static') targets.push(target);
+    if (file.startsWith('packages/manager/') && target.startsWith('packages/core/'))
+      throw new Error('托管器只能使用共用运行基础或委派给站点程序：' + file + ' → ' + specifier);
+    if (kind === 'static' || (includeDeferred && kind === 'dynamic')) targets.push(target);
   }
   return targets;
 }

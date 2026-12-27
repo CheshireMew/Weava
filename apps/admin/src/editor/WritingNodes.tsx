@@ -1,4 +1,4 @@
-import {lazy, Suspense, useEffect, useState} from 'react';
+import {Suspense, useEffect, useState} from 'react';
 import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
 import {LinkNode} from '@lexical/link';
 import {DecoratorNode, ElementNode, $getRoot, $getNodeByKey, $isElementNode, createCommand, COMMAND_PRIORITY_LOW, type EditorConfig, type LexicalEditor, type LexicalNode, type NodeKey} from 'lexical';
@@ -7,7 +7,7 @@ import {useSelectors} from '../Selectors.tsx';
 import {LoadingState} from '../LoadingState.tsx';
 import {createPortal} from 'react-dom';
 
-const Editor = lazy(() => import('../Editor.tsx').then(module => ({default: module.Editor})));
+import {NestedEditor as Editor} from './NestedEditor.tsx';
 export const EDIT_DETAILS_COMMAND = createCommand<NodeKey>('weava-edit-details');
 export function writingDescendants(root: ElementNode = $getRoot()): LexicalNode[] {
   return root.getChildren().flatMap(child => [child, ...($isElementNode(child) ? writingDescendants(child) : [])]);

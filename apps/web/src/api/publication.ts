@@ -1,4 +1,5 @@
 import { WeavaError as DomainError } from '@weava/contracts';
+import { retryApplication } from '@weava/core/content';
 import { cancelSchedule, retrySchedule, schedules } from '@weava/core/publication';
 import { publicationPlanEntry, requireRunnablePlan } from '@weava/core/publication';
 
@@ -17,7 +18,7 @@ export function publicationHandlers(
     },
     publish: async ({ body: data }, context) => {
       const { request } = context;
-      const job=execute(
+      const job=data?.applicationId ? retryApplication(site,jobs,data.applicationId) : execute(
         'publish',
         data ?? {},
         request.headers.get('Idempotency-Key') ?? undefined,

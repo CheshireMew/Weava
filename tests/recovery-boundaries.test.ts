@@ -10,7 +10,7 @@ import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { Site } from '../packages/core/src/site.ts';
 import { JobRunner } from '../packages/core/src/job-runner.ts';
-import { createBackup, restoreBackup, verifyBackup } from '../packages/core/src/backup.ts';
+import { createBackup, recoverRestore, restoreBackup, verifyBackup } from '../packages/core/src/backup.ts';
 import { executeManagedJob } from '../packages/core/src/managed-jobs.ts';
 import { queueAutomaticBackup, saveBackupPolicy } from '../packages/core/src/backup-management.ts';
 import { beginMediaUpload, receiveMediaChunk, finishMediaUpload, completeMediaUpload, mediaUploadStatus } from '../packages/core/src/media-upload.ts';
@@ -145,11 +145,11 @@ async function stop(child: ChildProcess, action?: () => Promise<unknown>) {
     if (child.exitCode === null) { child.kill(); await once(child, 'exit'); }
   }
 }
-async function withHttp(root: string, run: (origin: string) => Promise<void>) {
+async function withHttp(root: string, run: (origin: string) => Promise<void>,override=false) {
   const port = await freePort(), origin = 'http://127.0.0.1:' + port;
-  atomic(join(root, 'site.json'), { version: 2, id: 'recovery', port, features: ['media'], template: 'blank' });
+  atomic(join(root, 'site.json'), { version: 2, id: 'recovery', port:override ? (port===4322?4323:4322) : port, features: ['media'], template: 'blank' });
   const child = spawn(process.execPath, [entry!], { cwd: process.cwd(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-    env: { ...process.env, WEAVA_SITE: root, WEAVA_FRAMEWORK: process.cwd(), WEAVA_SOURCE_WORKER: '1', WEAVA_DATABASE_MODE: 'open', WEAVA_VALIDATION: '0', HOST: '127.0.0.1', PORT: String(port), NODE_ENV: 'production' } });
+    env: { ...process.env, WEAVA_SITE: root, WEAVA_BACKUP_ROOT:join(base,'installation-backups'), WEAVA_FRAMEWORK: process.cwd(), WEAVA_SOURCE_WORKER: '1', WEAVA_DATABASE_MODE: 'open', WEAVA_VALIDATION: '0', HOST: '127.0.0.1', PORT: String(port), NODE_ENV: 'production' } });
   let output = ''; child.stdout!.on('data', b => output = (output + b).slice(-12000)); child.stderr!.on('data', b => output = (output + b).slice(-12000));
   try {
     let ready = false;
@@ -163,6 +163,26 @@ async function withHttp(root: string, run: (origin: string) => Promise<void>) {
 }
 
 describe('recovery through the current HTTP server', { skip: !entry }, () => {
+  it('uses the running port for CLI links and resolves backup creation and inventory to the same site directory',async()=>{
+    const site=create('runtime-override');
+    const cli=async(...args:string[])=>{
+      const {stdout}=await promisify(execFile)(process.execPath,['--import','tsx','packages/cli/src/index.ts','--site',site.root,...args],{windowsHide:true,timeout:30000});
+      return JSON.parse(stdout);
+    };
+    await withHttp(site.root,async origin=>{
+      const grant=await cli('owner','setup-link');
+      expect(new URL(grant.url).origin).toBe(origin);
+      const policy=await cli('backup','policy');
+      expect(policy.value.path).toMatch(/installation-backups[\\/]recovery-/);
+      const configured=join(base,'custom-backups');
+      saveBackupPolicy(site,{enabled:false,path:configured,time:'04:00'},null);
+      const backup=await cli('backup','create','--wait');
+      expect(backup.status).toBe('complete');
+      const inventory=await cli('backup','list');
+      expect(inventory.path).toBe(configured);
+      expect(inventory.items).toMatchObject([{source:'recovery',path:backup.result.path}]);
+    },true);
+  },90000);
   it('WVA-A01 and WVA-A04 serve restored public assets and recovered upload bytes through real HTTP routes', async () => {
     const source = create('http-source'); mkdirSync(join(source.root, 'public'), { recursive: true });
     writeFileSync(join(source.root, 'public/owned.txt'), 'site asset after restore');
@@ -217,4 +237,23 @@ describe('recovery through the current HTTP server', { skip: !entry }, () => {
       const reopened = await fetch(origin + '/api/admin/v1/settings', { headers }); expect((await reopened.json()).value.name).toBe('Saved after activation');
     } finally { await stop(child, () => requestHost(home, 'shutdown', { timeoutMs: 5000 })); }
   }, 45000);
+});
+
+it.each(['prepared','displaced','renamed-back','installed'])('distinguishes the original site and the restored copy after %s',async phase=>{
+ const target=join(base,'restore-'+phase), staging=target+'.restore-stage',backup=target+'.retained-old';
+ const site=new Site(target);
+ const {session,job,staging:file}=await upload(site,'original');
+ const next=site.createJob('backup',{});
+ site.updateJob(next.id,{managed:true});
+ site.close();
+ if(phase==='displaced')await fs.rename(target,backup);
+ if(phase!=='installed')mkdirSync(staging,{recursive:true});
+ atomic(target+'.restore.json',{target,backup,staging,status:phase==='prepared'?'prepared':'displaced',recovering:phase==='renamed-back'?'original':undefined});
+ expect((await recoverRestore(target)).recovered).toBe(true);
+ const live=new Site(target);sites.push(live);
+ expect(live.job(next.id).status).toBe(phase==='installed'?'failed':'queued');
+ expect(live.job(job.id).status).toBe(phase==='installed'?'failed':'queued');
+ const uploadState=live.store.raw.prepare('SELECT offset,status FROM media_uploads WHERE id=?').get(session.id) as any;
+ expect(uploadState.offset).toBe(phase==='installed'?0:8);
+ if(phase!=='installed') expect(readFileSync(file,'utf8')).toBe('original');
 });

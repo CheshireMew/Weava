@@ -1,4 +1,5 @@
-import type { Entry, FieldDefinition, FieldWidget } from './index.ts';
+import type {Entry} from './entries.ts';
+import type {FieldDefinition, FieldWidget} from './content-types.ts';
 export type EffectiveFieldDefinition = FieldDefinition & { validationPatterns?: string[] };
 export function fieldPatterns(field: FieldDefinition): string[] { return [...new Set([field.pattern, ...((field as EffectiveFieldDefinition).validationPatterns ?? [])].filter((value): value is string => !!value))]; }
 export function effectiveFields(fields: FieldDefinition[], widgets: Record<string, FieldWidget>): EffectiveFieldDefinition[] {

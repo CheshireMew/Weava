@@ -7,11 +7,12 @@ import {hash,atomic,saveInstallation,type Program} from '../../packages/manager/
 import {VERSION,API_VERSION} from '../../packages/contracts/src/index.ts';
 
 /** A few KB of owned fixture code, without copying a framework or dependencies. */
-export function fixtureProgram(home:string,entry='export {};'):Program{
+export function fixtureProgram(home:string,entry='export {};',commands=false):Program{
   const root=join(home,'program'),source=resolve('packages/core/src/site-maintenance.ts');
   const maintenance=`import{createRequire}from'node:module';import{pathToFileURL}from'node:url';const require=createRequire(${JSON.stringify(resolve('package.json'))});const{tsImport}=await import(pathToFileURL(require.resolve('tsx/esm/api')).href);await tsImport(${JSON.stringify(pathToFileURL(source).href)},import.meta.url);`;
+  const command=(name:string)=>commands?maintenance.replace(pathToFileURL(source).href,pathToFileURL(resolve('packages',name,'src/index.ts')).href):'export {};';
   const content:Record<string,string>={
-    'runtime/weava.mjs':'export {};','runtime/worker.mjs':'export {};','runtime/check.mjs':'export {};','runtime/manager.mjs':'export {};','runtime/site-maintenance.mjs':maintenance,'web/server/entry.mjs':entry,'admin/index.html':'<html>Fixture</html>',
+    'runtime/weava.mjs':command('cli'),'runtime/worker.mjs':'export {};','runtime/check.mjs':'console.log(JSON.stringify({migrationFiles:[]}));','runtime/manager.mjs':command('manager'),'runtime/site-maintenance.mjs':maintenance,'web/server/entry.mjs':entry,'admin/index.html':'<html>Fixture</html>',
     'node_modules/better-sqlite3/package.json':'{"name":"better-sqlite3","version":"0.0.0"}',
     'node_modules/fixture-value/package.json':'{"name":"fixture-value","version":"1.0.0","type":"module","exports":"./index.mjs"}',
     'node_modules/fixture-value/index.mjs':'export default "Shared dependency";',

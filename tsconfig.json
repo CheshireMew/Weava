@@ -25,6 +25,7 @@
       "@weava/contracts": [
         "./packages/contracts/src/index.ts"
       ],
+      "@weava/contracts/task-paths": ["./packages/contracts/src/task-paths.ts"],
       "@weava/contracts/api": [
         "./packages/contracts/src/admin-api.ts"
       ],

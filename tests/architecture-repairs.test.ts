@@ -119,19 +119,26 @@ it('ARC-R14 checks references again while holding the maintenance lease',async()
 async function port(){const server=createServer();server.listen(0,'127.0.0.1');await once(server,'listening');const value=(server.address() as any).port;await new Promise<void>(resolve=>server.close(()=>resolve()));return value as number;}
 it('ARC-R15 retains activation and the actual launch port after an unexpected managed process exit',async()=>{
  const site=fixture(),home=join(site.root,'host'),configured=await port(),override=await port();site.close();
- const code=`import{createServer}from'node:http';let validating=process.env.WEAVA_VALIDATION==='1';const server=createServer((q,r)=>{r.setHeader('content-type','application/json');r.end(JSON.stringify({nonce:process.env.WEAVA_RUN_NONCE,pid:process.pid,validating,probe:process.env.WEAVA_UPGRADE_PROBE}));if(q.url==='/crash')setTimeout(()=>process.exit(7),40);});server.listen(Number(process.env.PORT),'127.0.0.1');process.on('message',m=>{if(m.action==='resume'){validating=false;process.send({controlId:m.controlId,value:{resumed:true}});}if(m.action==='drain')process.send({controlId:m.controlId,value:{drained:true}});if(m.action==='shutdown')server.close(()=>process.exit(0));});`;
+ const code=`import{createServer}from'node:http';import{existsSync,writeFileSync}from'node:fs';if(!existsSync('attempt')){writeFileSync('attempt','1');process.exit(9)}let refuse=true;let validating=process.env.WEAVA_VALIDATION==='1';const server=createServer((q,r)=>{r.setHeader('content-type','application/json');r.end(JSON.stringify({nonce:process.env.WEAVA_RUN_NONCE,pid:process.pid,validating,probe:process.env.WEAVA_UPGRADE_PROBE}));if(q.url==='/crash')setTimeout(()=>process.exit(7),40);});server.listen(Number(process.env.PORT),'127.0.0.1');process.on('message',m=>{if(m.action==='resume'){validating=false;process.send({controlId:m.controlId,value:{resumed:true}});}if(m.action==='drain'){process.send({controlId:m.controlId,...(refuse?{error:'busy'}:{value:{drained:true}})});refuse=false;}if(m.action==='shutdown')server.close(()=>process.exit(0));});`;
  const program=fixtureProgram(home,code);atomic(join(site.root,'site.json'),{version:2,id:'fixture',port:configured,features:[],template:'blank'});atomic(join(site.root,'program.json'),selection(home,program));
  updateInstallation(home,value=>{value.sites.fixture={root:site.root,autostart:false};});
  const source=pathToFileURL(resolve('packages/manager/src/host.ts')).href;
  const child=spawn(process.execPath,['--import','tsx','--input-type=module','-e',`import{serveHost}from ${JSON.stringify(source)};await serveHost(${JSON.stringify(home)});`],{cwd:process.cwd(),windowsHide:true,stdio:['ignore','ignore','pipe']});let errors='';child.stderr.on('data',data=>errors+=data);
  try{
   let started=false;for(let n=0;n<100;n++){try{await requestHost(home,'status');started=true;break;}catch{}if(child.exitCode!==null)throw new Error(errors);await new Promise(r=>setTimeout(r,100));}expect(started,errors).toBe(true);
-  const first=await requestHost(home,'start',{id:'fixture',port:override,validation:true,probeToken:'test-probe'});
-  await requestHost(home,'activate',{id:'fixture'});
+  await expect(requestHost(home,'start',{id:'fixture',port:override})).rejects.toThrow(/就绪/);
+    await new Promise(r=>setTimeout(r,2600));
+    expect.soft((await requestHost(home,'status')).sites[0].status).toBe('failed');
+    const first=await requestHost(home,'start',{id:'fixture',port:override,validation:true,probeToken:'test-probe'});
+  expect(first.port).toBe(override);
+    await expect(requestHost(home,'start',{id:'fixture',port:configured})).rejects.toThrow(String(override));
+    await requestHost(home,'activate',{id:'fixture'});
+    await expect(requestHost(home,'shutdown',{timeoutMs:1500})).rejects.toThrow(/busy/);
   expect(await(await fetch('http://127.0.0.1:'+override+'/__health')).json()).toMatchObject({validating:false});
   await(await fetch('http://127.0.0.1:'+override+'/crash')).body?.cancel();
   let nonce=first.nonce;for(let n=0;n<120&&nonce===first.nonce;n++){await new Promise(r=>setTimeout(r,100));try{nonce=(await(await fetch('http://127.0.0.1:'+override+'/__health',{signal:AbortSignal.timeout(500)})).json() as any).nonce;}catch{}}
   expect(nonce).not.toBe(first.nonce);
+    await expect(requestHost(home,'shutdown',{timeoutMs:1500})).rejects.toThrow(/busy/);
   let status=await requestHost(home,'status');for(let n=0;n<30&&status.sites[0].status==='starting';n++){await new Promise(r=>setTimeout(r,100));status=await requestHost(home,'status');}
   expect(status.sites[0].status).toBe('running');
   expect(await(await fetch('http://127.0.0.1:'+override+'/__health')).json()).toMatchObject({validating:false,probe:''});

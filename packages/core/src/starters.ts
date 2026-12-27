@@ -7,7 +7,7 @@ import {existsSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 export const starters = starterIds;
 export type Starter = StarterId;
-export function seedStarter(site:Site,template:Starter,theme='weava'){
+export function seedStarter(site:Pick<Site, 'publish' | 'root' | 'saveEntry' | 'saveSettings' | 'saveType' | 'settings' | 'store'>,template:Starter,theme='weava'){
   starterSchema.parse(template);builtInThemeSchema.parse(theme);
   if(site.store.list('entry').length)throw new Error('模板只可应用于空网站，不覆盖已有内容。');
   if(template==='demo'){const media=join(site.root,'media/demo-landscape.svg');mkdirSync(join(site.root,'media'),{recursive:true});if(!existsSync(media))writeFileSync(media,'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700"><rect width="1200" height="700" fill="#315c4c"/></svg>');seedDemo(site,theme);return;}

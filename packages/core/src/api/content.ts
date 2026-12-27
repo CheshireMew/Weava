@@ -1,3 +1,4 @@
+export { saveConfiguration, retryApplication } from '../settings-intent.ts';
 /** Public content services. Applications do not depend on core file layout. */
 export {
   adminEntry,

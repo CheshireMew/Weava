@@ -1,3 +1,4 @@
+import { runtimePort } from '../../runtime-common/src/runtime-port.ts';
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { staticRouteSchema } from '../../contracts/src/installation.ts';
@@ -49,13 +50,14 @@ export function configureDeployment(
       i.sites[s.id].staticRoutes = routes;
     });
   }
+  const port = runtimePort(s.root, config.port);
   const routes = loadInstallation(home).sites[s.id]?.staticRoutes ?? [];
   return {
     id: s.id,
-    origin: 'http://127.0.0.1:' + config.port,
+    origin: 'http://127.0.0.1:' + port,
     proxyOrigin: loadInstallation(home).sites[s.id]?.proxyOrigin ?? null,
     staticRoutes: routes,
     start: [join(home, 'weava.cmd'), '--site', s.id, 'site', 'start'],
-    ...prepareProxy(home, s.id, config.port, routes),
+    ...prepareProxy(home, s.id, port, routes),
   };
 }

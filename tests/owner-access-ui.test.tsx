@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach,beforeEach,expect,it,vi } from 'vitest';
+import { ApiClientError } from '@weava/contracts/api-error';
 import { AccountAccess,takeOwnerAccessToken } from '../apps/admin/src/AccountAccess.tsx';
 import { AdminRoot } from '../apps/admin/src/AdminRoot.tsx';
 const mocks=vi.hoisted(()=>({api:vi.fn()}));
@@ -32,7 +33,7 @@ it('collects the chosen account, validates password confirmation, and proceeds t
   expect(complete).toHaveBeenCalledWith('nico');expect(mocks.api).not.toHaveBeenCalledWith('login',expect.anything());expect(storage).not.toHaveBeenCalled();
 });
 it('offers regeneration guidance for an invalid link without displaying the credential form',async()=>{
-  mocks.api.mockRejectedValue(new Error('expired'));await render();expect(host.textContent).toContain('重新生成设置链接');expect(host.querySelector('form')).toBeNull();
+  mocks.api.mockRejectedValue(new ApiClientError('expired',403));await render();expect(host.textContent).toContain('重新生成设置链接');expect(host.querySelector('form')).toBeNull();
 });
 it('shows explicitly whether existing two-factor protection will be retained',async()=>{
   mocks.api.mockResolvedValue({...grant,mode:'reset',twoFactorEnabled:true});await render();expect(host.textContent).toContain('已有两步验证会保留');expect(host.textContent).toContain('重新设置账户');
@@ -53,6 +54,21 @@ it('accepts a newly opened link in the existing tab and clears the previous form
   await fill('新密码','violet river lantern phrase!');await fill('确认新密码','violet river lantern phrase!');
   await open('b'.repeat(64));expect(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')?.value).toBe('newOwner');
   expect([...host.querySelectorAll<HTMLInputElement>('input[autocomplete="new-password"]')].map(input=>input.value)).toEqual(['','']);
-  mocks.api.mockRejectedValue(new Error('expired'));await open('c'.repeat(64));
+  mocks.api.mockRejectedValue(new ApiClientError('expired',403));await open('c'.repeat(64));
   expect(host.textContent).toContain('重新生成设置链接');expect(host.querySelector('form')).toBeNull();
+});
+
+it('retries an interrupted access check and observes a rate limit without putting the token back in the URL',async()=>{
+ vi.useFakeTimers();
+ try{
+   mocks.api.mockRejectedValueOnce(new TypeError('offline')).mockRejectedValueOnce(new ApiClientError('slow',429,undefined,2));
+   await render();
+   const check=()=>host.querySelector<HTMLButtonElement>('button')!;
+   expect(check().textContent).toBe('重新检查链接');expect(host.textContent).not.toContain('已过期');
+   await act(async()=>check().click());expect(check().disabled).toBe(true);
+   await act(async()=>vi.advanceTimersByTimeAsync(2100));
+   await act(async()=>check().click());expect(host.querySelector('form')).not.toBeNull();
+   expect(mocks.api.mock.calls.map(([,data])=>data.token)).toEqual([token,token,token]);
+   expect(window.location.href).not.toContain(token);
+ } finally{vi.useRealTimers();}
 });

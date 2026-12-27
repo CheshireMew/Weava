@@ -1,5 +1,14 @@
 (() => {
   if (window.WeavaUI) return;
+  if (document.querySelector('iframe.weava-player[data-provider="x"]')) {
+    window.addEventListener('message', event => {
+      if (event.origin !== 'https://platform.twitter.com') return;
+      const message = event.data?.['twttr.embed'], height = Number(message?.params?.[0]?.height);
+      if (message?.method !== 'twttr.private.resize' || !(height > 0 && height <= 4000)) return;
+      for (const frame of document.querySelectorAll('iframe.weava-player[data-provider="x"]'))
+        if (frame.contentWindow === event.source) frame.style.height = Math.ceil(height) + 'px';
+    });
+  }
   let messages = {};
   try { messages = JSON.parse(document.getElementById('weava-i18n')?.textContent || '{}'); } catch {}
   const t = (text, values = {}) => (messages[text] || text).replace(/\{(\w+)\}/g, (match, key) => values[key] === undefined ? match : String(values[key]));

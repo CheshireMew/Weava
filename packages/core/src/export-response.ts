@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Site } from './site.ts';
 
 /** A separate WAL read snapshot stays consistent while the editor keeps saving. */
-export function exportResponse(site: Site, attachment = false) {
+export function exportResponse(site: Pick<Site, 'root'>, attachment = false) {
   const db = new Database(join(site.root, 'weava.sqlite'), { readonly: true, fileMustExist: true });
   db.exec('BEGIN');
   // Establish the snapshot before handing the asynchronous body to the HTTP server.

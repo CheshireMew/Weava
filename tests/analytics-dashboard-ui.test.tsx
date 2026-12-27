@@ -34,6 +34,29 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 async function render() { await act(async () => root.render(<AnalyticsPanel onError={vi.fn()} />)); }
 async function click(element: Element | null) { expect(element).not.toBeNull(); await act(async () => (element as HTMLElement).click()); }
 const button = (name: string) => document.querySelector('[aria-label="' + name + '"]');
+it('keeps polling a requested geo update when an older report arrives before completion',async()=>{
+  window.history.replaceState(null,'','/admin/?panel=analytics&section=sources');
+  const prior={available:true,error:'下载失败',updating:false};
+  let polls=0;
+  mocks.api.mockImplementation(async (path:string,body?:unknown)=>{
+    if(path==='analytics/geo'){
+      if(body)return {...prior,updating:true};
+      polls++;
+      return {...prior,error:null};
+    }
+    if(path.startsWith('analytics?'))return {...fixture(),geo:prior};
+    return fixture().realtime;
+  });
+  await render();
+  await click(host.querySelector('.analytics-note button'));
+  expect(host.textContent).toContain('正在重试');
+  await click(button('刷新统计'));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(2100);});
+  expect(polls).toBe(1);
+  expect(host.textContent).not.toContain('正在重试');
+  await act(async()=>{await vi.advanceTimersByTimeAsync(4000);});
+  expect(polls).toBe(1);
+});
 const visitorDetail = (label: string, page = 1) => ({ page, pages: 2, total: 51, events: [{ ts: '2026-11-01T12:00:00Z', session: 'visit', kind: 'view', path: '/article/', label, activeMs: 1000, scroll: 20 }] });
 it('reopens cached visitor records immediately and keeps pages scoped to the visitor and date range', async () => {
   mocks.api.mockImplementation(async (path: string) => { const p = new URLSearchParams(path.split('?')[1]);return visitorDetail(p.get('id') + ':' + p.get('page'), Number(p.get('page'))); });

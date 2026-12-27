@@ -18,6 +18,8 @@
     "./runtime": "./src/api/runtime.ts",
     "./seo": "./src/api/seo.ts",
     "./site": "./src/api/site.ts",
+    "./maintenance": "./src/api/maintenance.ts",
+    "./migration": "./src/api/migration.ts",
     "./http-runtime": "./src/api/http-runtime.ts"
   }
 }

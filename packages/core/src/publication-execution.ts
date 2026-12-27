@@ -1,3 +1,4 @@
+import type { PublicationSite } from './publication-context.ts';
 import type { PublishOptions, Release } from '@weava/contracts';
 import { RetryablePublicationConflict } from './publication-context.ts';
 import { commitPublication, type PreparedPublication } from './publication.ts';
@@ -48,7 +49,7 @@ export function failTrackedPublication(
     .immediate();
 }
 export function commitTrackedPublication(
-  site: Site,
+  site: PublicationSite,
   prepared: PreparedPublication,
   execution: PublicationExecution,
 ) {
@@ -77,7 +78,7 @@ export function commitTrackedPublication(
   );
 }
 export async function executeTrackedPublication(
-  site: Site,
+  site: PublicationSite,
   execution: PublicationExecution,
   prepare: () => PreparedPublication,
   validate: (release: Release) => Promise<void>,

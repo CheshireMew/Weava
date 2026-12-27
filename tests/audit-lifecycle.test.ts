@@ -7,7 +7,7 @@ import { writeFileSync, existsSync } from 'node:fs';
 import { Site, Analytics, SCHEMA_VERSION, assertOffline, assertServiceStopped, createBackup, restoreBackup, withInstanceMaintenance, maintenanceEnvironment } from '@weava/core';
 import {legacyStorage} from './fixtures/legacy-storage.ts';
 
-const base = 'D:/Tools/cache/weava/tests/audit-lifecycle-' + Date.now();
+const base = join(process.env.WEAVA_TEST_OUTPUT ?? 'D:/Tools/cache/weava/tests', 'audit-lifecycle-' + Date.now());
 async function holdWriter(root: string) {
   const source = `import { Site } from './packages/core/src/site.ts';
     const site = new Site(process.argv[1]); console.log('ready');
@@ -101,7 +101,10 @@ it('WVA-02 keeps a real worker alive across web connection restart, refuses rest
   let output='';child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);
   const exited=once(child,'close'); const timer=setTimeout(()=>child.kill(),12000);
   try {
-    for(let i=0;i<100&&!existsSync(join(root,'worker-ready'))&&child.exitCode===null;i++)await new Promise(r=>setTimeout(r,50));
+    // A cold source worker loads TypeScript in both the supervisor and its thread.
+    // Use the existing child deadline and stop immediately if either process exits.
+    while(!existsSync(join(root,'worker-ready')) && child.exitCode===null && child.signalCode===null && !child.killed)
+      await new Promise(r=>setTimeout(r,50));
     expect(existsSync(join(root,'worker-ready')),output).toBe(true);
     expect(()=>assertServiceStopped(root)).not.toThrow();
     const restarted=new Site(root); restarted.recoverJobs();

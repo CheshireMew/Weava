@@ -5,6 +5,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { managerContext } from '../packages/manager/src/commands/context.ts';
 import { registerSiteCommands } from '../packages/manager/src/commands/site.ts';
 import { transitionSite } from '../packages/manager/src/site-transition.ts';
+import {startSite} from '../packages/manager/src/site-service.ts';
+import * as hostApi from '../packages/manager/src/host.ts';
+import { ensureHost } from '../packages/manager/src/host.ts';
 import { saveInstallation } from '../packages/manager/src/state.ts';
 import { protectedUpgrade } from '../packages/manager/src/upgrade.ts';
 
@@ -79,3 +82,39 @@ it.each(['selected directory', 'adoption directory'])(
     });
   },
 );
+
+it('rejects legacy and unregistered update selectors and conflicting adoption paths before contacting a host', async () => {
+  const home=join(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests', 'guard-'+crypto.randomUUID());
+  const first=join(home,'first'),second=join(home,'second');
+  mkdirSync(first,{recursive:true});mkdirSync(second);
+  saveInstallation(home,{version:1,id:crypto.randomUUID(),node:process.execPath,sitesRoot:home,backupRoot:join(home,'backups'),programs:{},sites:{old:{root:first,autostart:true}}});
+  writeFileSync(join(first,'site.json'),JSON.stringify({version:1}));
+  writeFileSync(join(second,'site.json'),JSON.stringify({version:2,id:'other'}));
+  for(const key of ['old',second])
+    await expect(transitionSite(home,key,'next',undefined,undefined,{check:true})).rejects.toThrow(/site adopt/);
+  await expect(transitionSite(home,'old','next',second)).rejects.toThrow(/目录不一致/);
+  expect(ensureHost).not.toHaveBeenCalled();
+  expect(protectedUpgrade).not.toHaveBeenCalled();
+});
+
+it.each(['status','stop'])('clears foreground listeners and propagates %s failure',async failure=>{
+  const home=join(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests','foreground-'+crypto.randomUUID());
+  saveInstallation(home,{version:1,id:crypto.randomUUID(),node:process.execPath,sitesRoot:home,backupRoot:join(home,'backups'),programs:{},sites:{}});
+  const before=process.listeners('SIGINT'),spy=vi.spyOn(hostApi,'requestHost').mockImplementation(async(_home,action)=>{
+    if(action===failure)throw new Error(action+' unavailable');
+    return {sites:[]};
+  });
+  vi.useFakeTimers();
+  try{
+    const pending=startSite(home,{id:'site'} as any,true,4567,()=>{});
+    const rejection=expect(pending).rejects.toThrow(failure+' unavailable');
+    await vi.advanceTimersByTimeAsync(0);
+    const interrupt=process.listeners('SIGINT').find(listener=>!before.includes(listener))!;
+    expect(interrupt).toBeTypeOf('function');
+    if(failure==='stop')interrupt('SIGINT');
+    else await vi.advanceTimersByTimeAsync(1001);
+    await rejection;
+    expect(process.listeners('SIGINT')).toEqual(before);
+    expect(vi.getTimerCount()).toBe(0);
+  }finally{spy.mockRestore();vi.useRealTimers();}
+});

@@ -49,7 +49,10 @@ export function useAnalyticsReport(initialQuery = '', realtime = true,section:An
     if (report.data) {
       setLive(report.data.realtime);
       setLiveError('');
-      setGeo(report.data.geo);
+      // A report requested before the retry can arrive while the update is running.
+      // Let the dedicated status request finish that update.
+      const reportedGeo = report.data.geo;
+      setGeo(current => current?.updating ? current : reportedGeo);
       setGeoError('');
       setStart(report.data.range.start);
       setEnd(report.data.range.end);

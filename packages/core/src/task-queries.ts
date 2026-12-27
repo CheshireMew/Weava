@@ -13,7 +13,7 @@ export async function executeTaskQuery(runtime: TaskRuntime, operation: string, 
     return runtime.executeJob(payload.jobId);
   if (operation.startsWith('analytics-'))
     return (await import('./analytics-task.ts')).queryAnalyticsTask(
-      await runtime.stats(),
+      await runtime.stats(['analytics-collect','analytics-crawler','analytics-missing'].includes(operation)),
       operation,
       payload,
     );
@@ -78,7 +78,7 @@ export async function executeTaskQuery(runtime: TaskRuntime, operation: string, 
     };
   }
   if (operation === 'publication-plan-review') {
-    const { planOptions } = await import('./publication-plans.ts');
+    const { publicationPlanOptions } = await import('./publication-plans.ts');
     const row = site.store.get('publication-plan', payload.id);
     if (
       !row ||
@@ -86,7 +86,7 @@ export async function executeTaskQuery(runtime: TaskRuntime, operation: string, 
       !['draft', 'scheduled', 'failed'].includes(row.value.status)
     )
       throw new WeavaError('计划已变化，请重新载入。', 409);
-    const options = planOptions(site, row.value),
+    const options = publicationPlanOptions(row.value),
       prepared = preparePublication(site, options);
     await manager.validateRelease(prepared.release);
     return { plan: row, review: savePublicationReview(site, options, prepared) };

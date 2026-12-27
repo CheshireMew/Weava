@@ -22,3 +22,4 @@ export {
   schedules,
 } from '../schedules.ts';
 export { wordpressArchivePage } from '../wordpress-archives.ts';
+export { newsletterPage } from '../public-pagination.ts';

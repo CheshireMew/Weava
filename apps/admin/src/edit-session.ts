@@ -25,6 +25,8 @@ export class EditSession<R extends EditableRecord> {
   notice = '';
   private baselineValue: any;
   private modified = false;
+  // A pending write may replace the acknowledged baseline even after a local undo.
+  private submitted?: R;
   private baseRecord: R | null;
   private running: Promise<R | null> | null = null;
   private generation = 0;
@@ -40,14 +42,18 @@ export class EditSession<R extends EditableRecord> {
   }
   get dirty() { return !!this.record && this.modified; }
   get saving() { return !!this.running; }
+  get pending() { return this.saving || this.dirty; }
   rebind(write:(record:R)=>Promise<R>,notify:()=>void,afterSave?: (row:R,snapshot:R,unchanged:boolean)=>void,externalRecovery?:(row:R)=>Promise<void>){this.write=write;this.notify=notify;this.afterSave=afterSave;this.externalRecovery=externalRecovery;}
   async preserve(){
-    if(!this.dirty||!this.record)return;
+    if(!this.pending||!this.record)return;
     if(this.externalRecovery)return this.externalRecovery(structuredClone(this.record));
     if(!this.storage)throw new Error('浏览器无法保留这份修改，请保持页面打开并保存。');
     this.copies!.remember(this.record);
   }
-  private changed(){this.modified=!!this.record&&!sameEditableValue(this.record.value,this.baselineValue);}
+  private changed() {
+    this.modified = !!this.record && (!sameEditableValue(this.record.value,this.baselineValue) ||
+      (!!this.submitted && !sameEditableValue(this.record.value,this.submitted.value)));
+  }
   private remember() {
     if (!this.record || !this.dirty) return;
     try { this.copies?.remember(this.record); }
@@ -64,10 +70,19 @@ export class EditSession<R extends EditableRecord> {
   change = (next: R | null | ((previous: R | null) => R | null)) => {
     const record = typeof next === 'function' ? next(this.record) : next;
     if (!sameEditableValue(this.record?.value, record?.value)) this.edits++;
-    this.record = record; this.changed(); this.remember(); this.notify();
+    this.record = record; this.changed();
+    if (this.dirty) this.remember();
+    else if (record && this.copies) {
+      try {
+        // An outstanding save can still turn this baseline into an unsaved edit.
+        if (this.running) this.copies.remember(record);
+        else this.copies.discardOwn(record);
+      } catch { this.notice = '浏览器副本未能更新，请保持页面打开并保存。'; }
+    }
+    this.notify();
   };
   adopt = (row: R | null) => {
-    this.generation++;this.recoveredCopy=undefined; this.record = row; this.baseRecord = row ? structuredClone(row) : null; this.baselineValue = row?.value; this.modified=false; this.findRecovery(); this.notify();
+    this.generation++;this.submitted=undefined;this.recoveredCopy=undefined; this.record = row; this.baseRecord = row ? structuredClone(row) : null; this.baselineValue = row?.value; this.modified=false; this.findRecovery(); this.notify();
   };
   receive(row: R | null, options: {preserveEdits?:boolean} = {}) {
     if(options.preserveEdits&&row&&this.record&&this.record.id===row.id&&this.dirty&&!this.running) {
@@ -114,7 +129,7 @@ export class EditSession<R extends EditableRecord> {
     try { if(this.selectedCopy)this.copies?.discard(this.selectedCopy);this.findRecovery(true); } catch { this.notice = '无法更新浏览器副本，请保留浏览器数据。'; } this.notify();
   };
   discard = () => {
-    this.generation++;
+    this.generation++;this.submitted=undefined;
     try { this.copies?.discardOwn(this.record);if(this.recoveredCopy)this.copies?.discard(this.recoveredCopy);this.recoveredCopy=undefined; } catch { this.notice = '无法清除浏览器副本。'; }
     this.record = this.baseRecord ? structuredClone(this.baseRecord) : null;
     this.modified=false; this.recovery = null; this.notify();
@@ -123,9 +138,11 @@ export class EditSession<R extends EditableRecord> {
     if (this.running) { await this.running; return this.save(); }
     if (!this.dirty || !this.record) return this.record;
     const snapshot = structuredClone(this.record), generation = this.generation;
+    this.submitted = snapshot;
     this.running = (async () => {
       const row = await this.write(snapshot);
       if (this.generation === generation) {
+        this.submitted = undefined;
         const unchanged = sameEditableValue(this.record?.value,snapshot.value);
         this.baselineValue = row.value;
         this.baseRecord = structuredClone(row);

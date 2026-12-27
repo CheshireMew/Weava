@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdirSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join,resolve } from 'node:path';
+import {JobRunner} from '@weava/core';
+import {pendingApplication,saveConfiguration,retryApplication} from '../packages/core/src/settings-intent.ts';
 import Database from 'better-sqlite3';
 import { Site, renderBlocks, renderNavigation, queryEntries, contentQuery, SCHEMA_VERSION, resolveContentLinks } from '@weava/core';
 import { entrySchema, type Entry } from '@weava/contracts';
@@ -15,7 +17,7 @@ const entry = (id: string, extra: Partial<Entry> = {}) => entrySchema.parse({ id
 afterEach(() => { sites.splice(0).forEach((site) => site.close()); });
 
 describe('publication boundaries and candidate validation', () => {
-  it('ignores unrelated revisions but rejects changed selected content and catalog dependencies',()=>{
+  it('ignores unrelated revisions and working type changes but rejects changed selected content',()=>{
     const site=create(),one=site.saveEntry(entry('selected'),null);site.publish({ids:[one.id]});
     const review=site.previewPublication({ids:[one.id]});
     site.store.put('media-group','unrelated',{id:'unrelated',label:'New group'},null);
@@ -23,7 +25,83 @@ describe('publication boundaries and candidate validation', () => {
     const stale=site.previewPublication({ids:[one.id]});site.saveEntry({...one.value,title:'Changed'},one.revision);
     expect(()=>site.publish(stale.options)).toThrow(/变化/);
     const next=site.previewPublication({ids:[one.id]});const type=site.store.get('type','post')!;site.saveType({...type.value,label:'Changed type'},type.revision);
-    expect(()=>site.publish(next.options)).toThrow(/变化/);
+    expect(site.publish(next.options).types.find(item=>item.id==='post')?.label).toBe('文章');
+  });
+  it('introduces only the type needed by the selected entry on a first publication',()=>{
+    const site=create();
+    site.saveType({id:'unused',label:'Unrelated',pathPrefix:'/other/',fields:[],template:'article'},null);
+    const first=site.saveEntry(entry('first'),null);
+    const review=site.previewPublication({ids:[first.id]});
+    expect(review.affectedTypes).toEqual(['post']);
+    expect(site.publish(review.options).types.map(item=>item.id)).toEqual(['post']);
+  });
+  it('keeps type changes out of a single-entry publication and reviews them for a full publication',()=>{
+    const site=create(), first=site.saveEntry(entry('first'),null);
+    site.saveEntry(entry('peer'),null);
+    const published=site.publish();
+    const type=site.store.get('type','post')!;
+    site.saveType({...type.value,template:'portfolio'},type.revision);
+    site.saveEntry({...first.value,title:'Only this title'},first.revision);
+    const review=site.previewPublication({ids:[first.id]});
+    expect(review).toMatchObject({typesChanged:false,affectedTypes:[]});
+    const next=site.publish(review.options);
+    expect(next.types).toEqual(published.types);
+    expect(next.entries.find(e=>e.id===first.id)?.title).toBe('Only this title');
+    const full=site.previewPublication({});
+    expect(full).toMatchObject({typesChanged:true,affectedTypes:['post']});
+    expect(site.publish(full.options).types.find(item=>item.id==='post')?.template).toBe('portfolio');
+  });
+  it('makes application intent durable, scoped to explicit changes and invalid after rollback',async()=>{
+    const site=create(),jobs=new JobRunner(site,{framework:resolve('.'),startPaused:true});
+    try{
+      const original=site.publish();
+      const save=(name:string)=>{
+        const row=site.settings();
+        saveConfiguration(site,jobs,'settings',true,()=>site.saveSettings({...row.value,name},row.revision));
+        return pendingApplication(site)!;
+      };
+      const earlier=save('Earlier'),latest=save('Requested');
+      expect(site.job(earlier.id).status).toBe('cancelled');
+      const other=new Site(site.root);sites.push(other);
+      expect(pendingApplication(other)?.id).toBe(latest.id);
+      expect(()=>site.publish(earlier.payload)).toThrow(/取代/);
+      expect(retryApplication(site,jobs,latest.payload.applicationId).id).toBe(latest.id);
+      site.updateJob(latest.id,{status:'failed'});
+      const retry=retryApplication(site,jobs,latest.payload.applicationId);
+      expect(pendingApplication(other)?.id).toBe(retry.id);
+      const publish=site.publish({...retry.payload,jobId:retry.id});
+      expect(publish.settings.name).toBe('Requested');
+      expect(pendingApplication(other)).toBeUndefined();
+      const working=site.settings();
+      site.saveSettings({...working.value,name:'Unrelated working draft'},working.revision);
+      site.saveTerm({id:'unrelated',label:'Unrelated',slug:'unrelated',kind:'tag'},null);
+      saveConfiguration(site,jobs,'term',true,()=>site.saveTerm({id:'requested',label:'Requested',slug:'requested',kind:'tag'},null));
+      const term=pendingApplication(other)!;
+      const terms=site.publish({...term.payload,jobId:term.id});
+      expect(terms.settings.name).toBe('Requested');
+      expect(terms.terms?.map(item=>item.id)).toEqual(['requested']);
+      const cancelled=save('Do not replay');
+      site.rollback(original.id);
+      site.rollback(terms.id);
+      expect(pendingApplication(other)).toBeUndefined();
+      expect(()=>site.publish(cancelled.payload)).toThrow(/取消/);
+      const row=site.settings();
+      expect(()=>saveConfiguration(site,{enqueue(){throw Error('queue full');}},'settings',true,
+        ()=>site.saveSettings({...row.value,name:'Atomic'},row.revision))).toThrow('queue full');
+      expect(site.settings().revision).toBe(row.revision);
+    }finally{await jobs.stop();}
+  });
+  it('allows a reviewed rollback to a readable release when the active manifest is incomplete',()=>{
+    const site=create();
+    site.saveEntry(entry('recovery'),null);
+    const valid=site.publish(),broken=site.publish();
+    site.store.raw.prepare("UPDATE releases SET data=json_set(data,'$.settingsKey','absent') WHERE id=?").run(broken.id);
+    expect(()=>site.release()).toThrow(/不存在/);
+    const review=site.previewRollback(valid.id);
+    expect(review).toMatchObject({baseReleaseId:broken.id,currentUnavailable:true});
+    expect(review.entries.map(item=>item.id)).toEqual(['recovery']);
+    site.rollback(valid.id,review);
+    expect(site.release()?.id).toBe(valid.id);
   });
   it('freezes reviewed rollback against concurrent publication and preserves working drafts',()=>{
     const site=create(),first=site.saveEntry(entry('rollback-post'),null),older=site.publish();

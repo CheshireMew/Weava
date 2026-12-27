@@ -60,7 +60,7 @@ export function replaceMediaUrls<T>(
           : item;
   return { value: visit(value), count };
 }
-function prepare(site: Site, input: MediaReplacementInput) {
+function prepare(site: Pick<Site, 'entryStore' | 'media' | 'settings'>, input: MediaReplacementInput) {
   const from = site.media.get(input.fromId),
     to = site.media.get(input.toId);
   if (!from || !to || to.value.archived) throw new WeavaError('请选择存在且未归档的替换媒体。');
@@ -98,7 +98,7 @@ function prepare(site: Site, input: MediaReplacementInput) {
   });
   return { review, changes, from: from.value.url, to: to.value.url };
 }
-export function previewMediaReplacement(site: Site, input: MediaReplacementInput) {
+export function previewMediaReplacement(site: Pick<Site, 'entryStore' | 'media' | 'settings'>, input: MediaReplacementInput) {
   const prepared = prepare(site, input);
   return {
     review: prepared.review,
@@ -113,7 +113,7 @@ export function previewMediaReplacement(site: Site, input: MediaReplacementInput
     })),
   };
 }
-export function applyMediaReplacement(site: Site, input: MediaReplacementInput) {
+export function applyMediaReplacement(site: Pick<Site, 'entryStore' | 'media' | 'saveEntry' | 'settings'>, input: MediaReplacementInput) {
   return site.entryStore.transaction(() => {
     if (input.review) {
       const existing = site.media.replacement(input.review);

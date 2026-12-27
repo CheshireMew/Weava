@@ -1,3 +1,4 @@
+import { runtimePort } from '../../runtime-common/src/runtime-port.ts';
 import { createAdminClient } from '@weava/contracts/api-client';
 import { resolve, join } from 'node:path';
 import { readFileSync, existsSync } from 'node:fs';
@@ -18,7 +19,7 @@ export function createCliContext(
     const config = existsSync(join(root(), 'site.json'))
       ? JSON.parse(readFileSync(join(root(), 'site.json'), 'utf8'))
       : {};
-    const url = program.opts().url ?? `http://127.0.0.1:${config.port ?? 4322}`;
+    const url = program.opts().url ?? `http://127.0.0.1:${runtimePort(root(), config.port ?? 4322)}`;
     const token = readFileSync(join(root(), 'cli-token'), 'utf8');
     const client = createAdminClient({
       baseUrl: url + '/api/admin/v1/',

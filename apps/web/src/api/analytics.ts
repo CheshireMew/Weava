@@ -22,6 +22,8 @@ export function analyticsHandlers(services: Pick<ApiServices, 'site' | 'analytic
       for(const key of ['pages','links','crawlers','lifetimePages','recentVisitors','activeVisitors'])for(const row of report[key]??[])for(const field of ['path','entryPath','exitPath'])if(row[field])paths.add(row[field]);
       for(const row of report.realtime?.visitors??[])if(row.path)paths.add(row.path);
       return {...report,
+        // The web process owns the download. A report worker only sees the file on disk.
+        geo: analytics.geo.status(),
         pageTitles: Object.fromEntries(
           site.visibleRelease()?.entries.filter(entry=>paths.has(entry.path)).map((e) => [e.path, e.title]) || [],
         ),

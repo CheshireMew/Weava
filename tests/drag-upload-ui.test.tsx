@@ -3,6 +3,7 @@ import {contentWorkspaceFixture} from './content-workspace-fixture.ts';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { NoteEditor } from '../apps/admin/src/NoteEditor.tsx';
 import { Editor } from '../apps/admin/src/Editor.tsx';
 import { HtmlPageText } from '../apps/admin/src/ImportedContentEditor.tsx';
 import MediaManager from '../apps/admin/src/MediaManager.tsx';
@@ -261,7 +262,7 @@ it.each(['drop','paste','items'])('preserves text typed while a %s image uploads
   await act(async () => upload.resolve(row(file())));
   expect(text.value).toContain('新增左边'); expect(text.value).toContain('/media/photo.png'); expect(text.value).toMatch(/右边$/);
 });
-it('flushes pending long-source edits before pasting images and preserves edits made during upload', async () => {
+it.each(['immediate','debounced'])('flushes pending long-source edits before pasting images and preserves edits made during upload (%s)', async timing => {
   const upload=pending<any>();vi.mocked(uploadFile).mockReturnValue(upload.promise);
   const source='完整正文。'.repeat(10000);
   function Source(){const [value,setValue]=useState<any>({version:1,format:'markdown',source});return <Editor value={value} onChange={setValue} onMedia={async()=>null} onError={vi.fn()}/>;}
@@ -275,9 +276,21 @@ it('flushes pending long-source edits before pasting images and preserves edits 
     expect(paste(field,[file()],true).defaultPrevented).toBe(true);
   });
   await act(async()=>code.dispatch({changes:{from:code.state.doc.length,insert:'尾部补充'}}));
-  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,180));});
+  if(timing==='debounced')await act(async()=>{await new Promise(resolve=>setTimeout(resolve,180));});
   await act(async()=>upload.resolve(row(file())));
-  expect(code.state.doc.toString()).toBe('刚输入\n\n![photo.png](/media/photo.png)\n\n'+source+'尾部补充');
+  const saved='刚输入\n\n![photo.png](/media/photo.png)\n\n'+source+'尾部补充';
+  expect(code.state.doc.toString()===saved).toBe(true);
+  const command=(label:string)=>act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="'+label+'"]')!.click());
+  await command('撤销');
+  expect(code.state.doc.toString()).toContain('/media/photo.png');
+  expect(code.state.doc.toString().endsWith('尾部补充')).toBe(false);
+  await command('重做');
+  expect(code.state.doc.toString()===saved).toBe(true);
+  await command('切换为富文本');
+  for(let i=0;i<100&&host.querySelector('[aria-busy="true"]');i++)await act(async()=>{await new Promise(resolve=>setTimeout(resolve,10));});
+  await command('切换为 Markdown');
+  const reopened=EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-content')!)!;
+  expect(reopened.state.doc.toString()===saved).toBe(true);
   expect(uploadFile).toHaveBeenCalledTimes(1);
 });
 it('leaves text and URL paste untouched in source, imported HTML and the media library', async () => {
@@ -291,4 +304,27 @@ it('leaves text and URL paste untouched in source, imported HTML and the media l
   await act(async()=>root.render(<EditSessionsProvider><MediaManager onError={vi.fn()} onOpen={vi.fn()}/></EditSessionsProvider>));
   await act(async()=>expect(paste(host.querySelector('.media-panel')!,[]).defaultPrevented).toBe(false));
   expect(uploadFile).not.toHaveBeenCalled();
+});
+
+it('retains a note if another upload begins while the release is in flight',async()=>{
+ const result=pending<any>(), upload=pending<any>();
+ vi.mocked(uploadFile).mockReturnValue(upload.promise);
+ let workspace:any;
+ const state={settings:{value:{name:'站点'}},types:[{id:'wordpress-moment',value:{id:'wordpress-moment',format:'note'}}]};
+ const task=vi.fn(()=>result.promise);
+ function Notes(){
+   workspace=useContentWorkspace({state:contentWorkspaceFixture(state),receiveSchedules:vi.fn(),tab:'notes',compact:false,busy:false,setError:vi.fn(),notify:vi.fn(),refresh:vi.fn(),task});
+   return <NoteEditor model={workspace.editor}/>;
+ }
+ await act(async()=>root.render(<EditSessionsProvider><Notes/></EditSessionsProvider>));
+ await act(async()=>workspace.navigation.adopt({id:'note',revision:1,value:entrySchema.parse({id:'note',kind:'content',type:'wordpress-moment',title:'笔记',path:'/note/',document:{version:1,format:'markdown',source:'正在发布的正文'}})}));
+ let publishing!:Promise<void>;
+ await act(async()=>{publishing=workspace.editor.publish();});
+ expect(task).toHaveBeenCalled();
+ await act(async()=>paste(host.querySelector('[aria-label="正文编辑器"]')!,[file()]));
+ expect(uploadFile).toHaveBeenCalledTimes(1);
+ await act(async()=>{result.resolve({status:'complete'});});
+ expect.soft(workspace.editor.record?.id).toBe('note');
+ await act(async()=>{upload.resolve(row(file()));await publishing;});
+ expect(JSON.stringify(workspace.editor.record?.value.document)).toContain('/media/photo.png');
 });

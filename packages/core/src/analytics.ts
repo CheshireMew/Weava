@@ -41,10 +41,10 @@ export class Analytics {
   collect(value: any, agent: string, allowed: Set<string>, context: AnalyticsContext = {}) { return this.collector.collect(value, agent, allowed, context); }
   collectionStatus() { const archives = listAnalyticsArchives(this.raw).filter(row => !row.restoredAt); return { ...this.collector.status(), archives: archives.length, archivedBefore: archives.map(row => row.before).sort().at(-1) ?? null }; }
   previewArchive(before: string) { return this.raw.transaction(() => previewAnalyticsArchive(this.raw, before)).deferred(); }
-  archive(before: string, review: string, budgetBytes?: number) { return archiveAnalytics(this.raw, this.root, before, review, budgetBytes); }
+  archive(before: string, review: string, budgetBytes?: number,jobId?:string) { return archiveAnalytics(this.raw, this.root, before, review, budgetBytes,jobId); }
   archives() { return listAnalyticsArchives(this.raw).map(row => ({ ...row, path: join(this.root, 'archives', 'analytics', row.id + '.sqlite') })); }
   archiveDays(start: string, end: string, page = 1) { return archivedAnalyticsDays(this.raw, start, end, page); }
-  restoreArchive(id: string) { return restoreAnalyticsArchive(this.raw, this.root, id); }
+  restoreArchive(id: string,jobId?:string) { return restoreAnalyticsArchive(this.raw, this.root, id,jobId); }
   discovery(params: URLSearchParams, timezone = 'Asia/Shanghai') { return discoveryReport(this.raw, params, timezone); }
   recordMissing(...args: Parameters<AnalyticsCollector['recordMissing']>) { return this.collector.recordMissing(...args); }
   recordCrawler(...args: Parameters<AnalyticsCollector['recordCrawler']>) { return this.collector.recordCrawler(...args); }

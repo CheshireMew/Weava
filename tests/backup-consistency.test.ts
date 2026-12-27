@@ -8,11 +8,45 @@ import {Site} from '../packages/core/src/site.ts';
 import {Analytics} from '../packages/core/src/analytics.ts';
 import {BusinessStore} from '../packages/core/src/site-sdk.ts';
 import {createBackup,verifyBackup} from '../packages/core/src/backup.ts';
+import {maintenanceReferences} from '../packages/core/src/maintenance-reference-cache.ts';
+import {recordAnalyticsResult} from '../packages/core/src/job-receipts.ts';
 import {deleteMedia} from '../packages/core/src/media-deletion.ts';
 const base=join(process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tests','backup-consistency-'+randomUUID());
 const sites:Site[]=[],databases:Database.Database[]=[];let sequence=0;
 function fixture(){const site=new Site(join(base,String(sequence++)));sites.push(site);writeFileSync(join(site.root,'media/file.txt'),'original');const row=site.store.put('media','file',{url:'/media/file.txt',name:'file.txt',derivatives:[]},null);return {site,row};}
 afterEach(()=>{vi.restoreAllMocks();syncBuiltinESMExports();databases.splice(0).forEach(db=>db.close());sites.splice(0).forEach(site=>site.close());});
+it('protects srcset paths stored inside JSON and rebuilds older cached scans',()=>{
+  const {site}=fixture(),path='/media/protected.png';
+  site.store.put('layout','image',{html:'<picture><source srcset="'+path+' 2x"></picture>'},null);
+  expect(maintenanceReferences(site)).toContain(path);
+  const cache=new Database(join(site.root,'cache/maintenance.sqlite'));
+  cache.exec('DELETE FROM refs; PRAGMA user_version=1');cache.close();
+  expect(maintenanceReferences(site)).toContain(path);
+});
+it('refuses to certify a backup whose registered history has disappeared',async()=>{
+  const {site}=fixture();
+  site.store.put('history-archive',randomUUID(),{manifestHash:'missing'},null);
+  await expect(createBackup(site,join(base,'missing-history'))).rejects.toThrow(/归档/);
+});
+it('requires the files belonging to registered, unrestored analytics archives',async()=>{
+  const {site}=fixture(),stats=new Analytics(site.root);
+  try{
+    stats.raw.prepare('INSERT INTO analytics_archives VALUES(?,?,?,?,?,?,?,?,?,?,NULL)')
+      .run(randomUUID(),'missing','2025-01-01','2024-12-01','review','missing',1,1,0,0);
+  }finally{stats.close();}
+  await expect(createBackup(site,join(base,'missing-analytics'))).rejects.toThrow(/归档/);
+});
+it('recovers the outcome of a committed backup or analytics mutation when its worker reply is lost',async()=>{
+  const {site}=fixture(),backup=site.createJob('backup',{}),archive=site.createJob('analytics-archive',{});
+  site.updateJob(backup.id,{status:'running'});
+  const copy=await createBackup(site,join(base,'receipt-backup'),'test',backup.id);
+  site.updateJob(archive.id,{status:'running'});
+  const stats=new Database(join(site.root,'analytics.sqlite'));databases.push(stats);
+  stats.transaction(()=>recordAnalyticsResult(stats,archive.id,{archived:7})).immediate();
+  site.jobStore.recoverJobs();
+  expect(site.job(backup.id)).toMatchObject({status:'complete',result:{path:copy.path}});
+  expect(site.job(archive.id)).toMatchObject({status:'complete',result:{archived:7}});
+});
 it.each(['hard-links','read-handles'])('pins a common snapshot with %s while allowing concurrent saves, telemetry and media deletion',async(mode)=>{
   const {site,row}=fixture(),writer=new Site(site.root);sites.push(writer);writer.store.raw.pragma('busy_timeout=1');
   const log=join(site.root,'logs/task.log');writeFileSync(log,'before');

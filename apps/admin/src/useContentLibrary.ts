@@ -159,7 +159,7 @@ export function useContentLibrary(
     setLibrary,
     libraryType,
     setLibraryType,
-    librarySort,
+    librarySort: params.get('sort')!,
     setLibrarySort,
     bulkIds,
     setBulkIds,

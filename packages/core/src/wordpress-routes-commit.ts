@@ -8,7 +8,7 @@ import type { WordPressRoutePlan } from './wordpress-routes-plan.ts';
 
 /** Files are staged first; entries, import markers and public routes retain one commit boundary. */
 export async function commitWordPressRoutes(
-  site: Site,
+  site: Pick<Site, 'publish' | 'release' | 'saveEntry' | 'saveType' | 'store'>,
   plan: WordPressRoutePlan,
   input: string,
   target: string,

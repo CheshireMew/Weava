@@ -8,8 +8,11 @@ import {inside} from '../../runtime-common/src/paths.ts';
 import {beginMediaUpload} from './media-upload.ts';
 import {registerStagedRequest,closeStagedRequest,temporaryPath} from './temporary-files.ts';
 
+type LegacyUploadSite = Pick<Site, 'root' | 'settings' | 'store'>;
+
+
 /** Old clients can keep JSON/base64; large JSON never enters the web process heap. */
-export async function readMediaUploadRequest(site:Site,jobs:Pick<JobRunner,'query'>,request:Request){
+export async function readMediaUploadRequest(site:LegacyUploadSite,jobs:Pick<JobRunner,'query'>,request:Request){
   const limit=45*1024*1024,small=64*1024;
   if(Number(request.headers.get('content-length'))>limit)throw new WeavaError('请求内容超过大小限制。',413);
   if(!request.body)throw new WeavaError('请求内容不是有效 JSON。');
@@ -27,14 +30,14 @@ export async function readMediaUploadRequest(site:Site,jobs:Pick<JobRunner,'quer
   }finally{reader.releaseLock();await file?.close();if(stagedId){closeStagedRequest(site,stagedId,total);site.store.raw.prepare('UPDATE staged_requests SET expires=0 WHERE id=?').run(stagedId);}}
 }
 /** The bounded worker pool owns legacy decoding; the regular media worker reads a file. */
-export async function decodeLegacyMediaUpload(site:Site,path:string){
+export async function decodeLegacyMediaUpload(site:LegacyUploadSite,path:string){
   const source=temporaryPath(site,path);
   let data:any;try{data=JSON.parse(await readFile(source,'utf8'));}catch{throw new WeavaError('请求内容不是有效 JSON。');}
   if(typeof data?.name!=='string'||typeof data.base64!=='string')throw new WeavaError('请求参数无效。');
   const name=data.name,bytes=Buffer.from(data.base64,'base64');data=undefined;
   return stageDecodedUpload(site,name,bytes,source);
 }
-async function stageDecodedUpload(site:Site,name:string,bytes:Buffer,source?:string){
+async function stageDecodedUpload(site:LegacyUploadSite,name:string,bytes:Buffer,source?:string){
   const upload=beginMediaUpload(site,name,bytes.length,undefined,createHash('sha256').update(bytes).digest('hex')),destination=inside(site.root,'uploads/'+upload.id+'.bin');
   await mkdir(join(site.root,'uploads'),{recursive:true});await writeFile(source??destination,bytes);
   if(source){await rename(source,destination);site.store.raw.prepare('DELETE FROM staged_requests WHERE path=?').run('uploads/'+source.split(/[\\/]/).at(-1));}

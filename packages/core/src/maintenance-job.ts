@@ -2,25 +2,24 @@ import type { JobContext } from './job-context.ts';
 import { WeavaError } from '@weava/contracts';
 export async function executeMaintenanceJob({ site, job, content }: JobContext) {
   const { operation, payload, id } = job;
+  const commit:import('./job-receipts.ts').CommitWrite=action=>site.jobStore.commitResult(id,action);
   switch (operation) {
     case 'storage-scan': {
       const usage = (await import('./maintenance.ts')).storageUsage(site),
         checkedAt = new Date().toISOString();
-      site.store.setState('storage-usage', JSON.stringify({ checkedAt, usage }));
-      return { checkedAt };
+      return commit(()=>{site.store.setState('storage-usage', JSON.stringify({ checkedAt, usage }));return {checkedAt};});
     }
     case 'backup':
       return (await import('./backup.ts')).createBackup(
         site,
-        payload.path ?? process.env.WEAVA_BACKUP_ROOT ?? 'D:/Tools/weava/backups',
-        payload.label,
+        payload.path ?? (await import('./backup-management.ts')).backupPolicy(site).value.path,
+        payload.label,id,
       );
     case 'verify': {
       const { recordBackupVerification } = await import('./backup-management.ts');
       try {
         const result = (await import('./backup.ts')).verifyBackup(payload.path);
-        recordBackupVerification(site, payload.path);
-        return result;
+        return commit(()=>{recordBackupVerification(site,payload.path);return result;});
       } catch (error: any) {
         recordBackupVerification(site, payload.path, error.message);
         throw error;
@@ -30,16 +29,16 @@ export async function executeMaintenanceJob({ site, job, content }: JobContext) 
       return (await import('./history-archive.ts')).archiveHistory(
         site,
         payload.options,
-        payload.review,
+        payload.review,commit,
       );
     case 'restore-history':
-      return (await import('./history-archive.ts')).restoreHistoryArchive(site, payload.id);
+      return (await import('./history-archive.ts')).restoreHistoryArchive(site, payload.id,commit);
     case 'seo-audit':
       return (await import('./seo-task.ts')).executeSeoAudit(
         site,
         (await content()).manager,
         payload,
-        (message) => site.updateJob(id, { message }),
+        (message) => site.updateJob(id, { message }),commit,
       );
     default:
       throw new WeavaError('未知维护操作：' + operation);

@@ -155,6 +155,6 @@ powershell -NoProfile -File .\scripts\run.ps1 --site E:\WeavaSites\dev-site dev
 
 ## ライセンスと第三者リソース
 
-フレームワークは **AGPL-3.0-only** で提供します。[LICENSE](LICENSE) と [NOTICE](NOTICE) を参照してください。サイトの記事、元のメディア、アクセス統計、非公開設定は、このリポジトリのソフトウェア配布範囲に含まれません。
+フレームワークは **AGPL-3.0-only** で提供します。[LICENSE](LICENSE) と [NOTICE](NOTICE) を参照してください。サイト所有者の記事、アップロードしたファイル、アクセス統計、非公開設定は配布対象外です。ソースには初期カバー写真 8 点とサムネイル 16 点が含まれます。撮影者、出典、ライセンス情報は[画像一覧](apps/web/public/default-covers/sources.json)に記載しています。
 
 第三者の依存パッケージには各自のライセンスが適用されます。[依存関係の一覧](docs/dependencies.json)を参照してください。管理画面の統計地図は [Natural Earth のパブリックドメイン国境データ](https://www.naturalearthdata.com/about/terms-of-use/)に基づきます。任意の地域判定では、別途ダウンロードする [DB-IP Lite](https://db-ip.com/db/lite.php) のデータを CC BY 4.0 の帰属表示付きで使用します。出典の詳細は NOTICE にあります。

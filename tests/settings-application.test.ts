@@ -33,11 +33,11 @@ it('keeps a failed application visible and retries the saved settings without a 
   expect(completed).toHaveBeenCalledTimes(1);
 });
 
-it('refreshes a stale publication once and does not retry a persistent conflict forever', async () => {
+it('never reissues an obsolete publication after a conflict', async () => {
   const conflict = Object.assign(new Error('工作稿已变化'), { status: 409 });
   const apply = vi.fn().mockRejectedValue(conflict), model = new SettingsApplication(apply, () => {});
   model.request(); await model.flush().catch(() => {});
-  expect(apply).toHaveBeenCalledTimes(2); expect(model.state.phase).toBe('error');
+  expect(apply).toHaveBeenCalledTimes(1); expect(model.state.phase).toBe('error');
 });
 
 it('continues with the latest saved value when an older publication fails during another edit', async () => {
@@ -49,6 +49,8 @@ it('continues with the latest saved value when an older publication fails during
 
 it('resumes unapplied settings only once instead of repeatedly publishing on refresh', async () => {
   const apply = vi.fn().mockResolvedValue(undefined), model = new SettingsApplication(apply, () => {});
-  model.resumePending(); await model.flush(); model.resumePending();
+  const job={id:'existing'} as any;
+  model.resumePending(job); await model.flush(); model.resumePending(job);
+  expect(apply).toHaveBeenCalledWith(job,false);
   expect(apply).toHaveBeenCalledTimes(1);
 });

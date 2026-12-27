@@ -6,9 +6,9 @@ import {randomUUID} from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {DatabaseSync} from 'node:sqlite';
 import { mutableFiles, workspaceFiles as files, snapshotMutableFiles, copyPreflightResources } from './workspace-files.ts';
-import {atomic,json,hash,inspect,descriptor,loadInstallation,updateInstallation,programFor,canonical,inside,noDirectoryLink,type Program} from './state.ts';
+import {assertSiteIdentity,atomic,json,hash,inspect,descriptor,loadInstallation,updateInstallation,programFor,canonical,inside,noDirectoryLink,type Program} from './state.ts';
 import {allFeatures,siteDescriptorSchema,deploymentSchema,validateFeatures,starterFeatures,starterSchema,builtInThemeSchema,type FeatureId} from '../../contracts/src/installation.ts';
-import {assertSpace,authoredFingerprint,recoverFiles} from './recovery.ts';
+import {assertSpace,fileHash,authoredFingerprint,recoverFiles} from './recovery.ts';
 import {repairSiteBuildLink} from './relink.ts';
 import {siteStamp} from './public-inventory.ts';
 import {extensionUpdateTargets,refreshExtensions} from './extension-update.ts';
@@ -69,11 +69,11 @@ export async function checkpoint(home:string,root:string){
   assertSpace(folder,mutableFiles.filter(n=>existsSync(join(root,n))).reduce((n,f)=>n+statSync(join(root,f)).size,0)*2);
   const entries:{path:string;hash:string}[]=[];
   for(const name of await snapshotMutableFiles(root,folder)){
-    entries.push({path:name,hash:hash(readFileSync(join(folder,name)))});
+    entries.push({path:name,hash:fileHash(join(folder,name))});
   }
   for(const name of files(join(root,'extensions')).map(p=>'extensions/'+p)){
     const source=join(root,name);if(statSync(source).size>32*1024*1024)throw new Error('扩展文件超过恢复点的小文件限制，请先检查：'+name);
-    mkdirSync(dirname(join(folder,name)),{recursive:true});copyFileSync(source,join(folder,name));entries.push({path:name,hash:hash(readFileSync(join(folder,name)))});
+    mkdirSync(dirname(join(folder,name)),{recursive:true});copyFileSync(source,join(folder,name));entries.push({path:name,hash:fileHash(join(folder,name))});
   }
   atomic(join(folder,'recovery.json'),{version:1,kind:'migration-recovery',root:resolve(root),entries,absent:mutableFiles.filter(name=>!existsSync(join(root,name))),createdAt:new Date().toISOString()});
   return folder;
@@ -92,10 +92,11 @@ export async function migrate(home:string,root:string,p:Program,skipRender=false
 }
 export interface OnlinePreparation{stamp:string;rehearsal:{migrationFiles?:string[]};work:string;operation:string;refreshExtensions?:string[]}
 export async function adoptSite(home:string,root:string,id:string,programId?:string,siteBuildId?:string,prepared?:OnlinePreparation){
-  const install=loadInstallation(home),p=programFor(install,programId),before=inspect(root);
+  const install=loadInstallation(home),old=assertSiteIdentity(install,root,id,!!prepared);
+const p=programFor(install,programId),before=inspect(root);
   if(!before.exists)throw new Error('站点尚未初始化，请使用 site create。');
   if(before.schemaVersion>p.manifest.schemaVersion)throw new Error('候选程序比站点数据库旧，不能接管。');
-  const old=json(join(root,'site.json')),config=siteDescriptorSchema.parse({version:2,id,port:old.port??4322,features:old.features??allFeatures,template:old.template??(id==='demo'?'demo':'blank'),environment:old.environment,upgrade:old.upgrade});
+  const config=siteDescriptorSchema.parse({version:2,id,port:old.port??4322,features:old.features??allFeatures,template:old.template??(id==='demo'?'demo':'blank'),environment:old.environment,upgrade:old.upgrade});
   const prior=existsSync(join(root,'program.json'))?json(join(root,'program.json')):null;
   const buildId=siteBuildId??prior?.siteBuildId;
   let buildHash:string|undefined;
@@ -106,7 +107,7 @@ export async function adoptSite(home:string,root:string,id:string,programId?:str
     repairSiteBuildLink(root,buildId,p.root);
     buildHash=hash(readFileSync(file));
   }
-  if(install.sites[id]&&canonical(install.sites[id].root)!==canonical(root))throw new Error('网站编号已被其他目录使用。');
+  const adoption=install.sites[id]?undefined:randomUUID();
   const runtime=existsSync(join(root,'runtime.json'))?json(join(root,'runtime.json')):null;
   if(runtime?.status!=='stopped'&&runtime?.pid){try{process.kill(runtime.pid,0);throw new Error('请先停止旧站点进程。');}catch(e:any){if(e.code!=='ESRCH')throw e;}}
   return withLease(home,root,p,async()=>{
@@ -115,20 +116,46 @@ export async function adoptSite(home:string,root:string,id:string,programId?:str
   if(existsSync(journal)&&!['complete','rolled-back'].includes(json(journal).status))throw new Error('上一次操作尚未完成，请先执行 site recover。');
   for(const oldJournal of [root+'.upgrade.json',root+'.restore.json'])if(existsSync(oldJournal)&&['prepared','validating','displaced'].includes(json(oldJournal).status))throw new Error('旧恢复操作尚未完成，请先恢复：'+oldJournal);
   const fingerprint=authoredFingerprint(root),point=await checkpoint(home,root);
-  atomic(journal,{version:1,status:'prepared',root,point,programId:p.manifest.id,before,createdAt:new Date().toISOString(),online:prepared});
+  const record={version:1,root,id,adoption,point,programId:p.manifest.id,before,createdAt:new Date().toISOString(),online:prepared};
+atomic(journal,{...record,status:'prepared'});
   try{
     const rehearsal=prepared?.rehearsal??await preflight(home,root,p,point,buildId,buildHash);
     const recovery=json(join(point,'recovery.json'));recovery.absent.push(...[...(rehearsal.migrationFiles??[]),...extensionUpdateTargets(p,prepared?.refreshExtensions??[])].filter((file:string)=>!existsSync(inside(root,file))));atomic(join(point,'recovery.json'),recovery);
-    atomic(journal,{version:1,status:'migrating',root,point,programId:p.manifest.id,before,online:prepared});
+    atomic(journal,{...record,status:'migrating'});
     if(prepared?.refreshExtensions?.length)refreshExtensions(p,root,prepared.refreshExtensions);
     atomic(join(root,'program.json'),selection(home,p,buildId,buildHash,root));
     await migrate(home,root,p,!!prepared);atomic(join(root,'site.json'),config);
     const after=inspect(root);if(after.releaseId!==before.releaseId||JSON.stringify(authoredFingerprint(root,Object.keys(fingerprint.account)))!==JSON.stringify(fingerprint))throw new Error('迁入改变了已有内容、账户或公开版本。');
-    updateInstallation(home,value=>{if(value.sites[id]&&canonical(value.sites[id].root)!==canonical(root))throw new Error('网站编号已在接管期间登记到其他目录。');value.sites[id]={...value.sites[id],root,autostart:value.sites[id]?.autostart??false};});writeLauncher(home,root);
-    atomic(journal,{version:1,status:'selected',root,point,programId:p.manifest.id,before,online:prepared});
+    writeLauncher(home,root);
+updateInstallation(home,value=>{
+  assertSiteIdentity(value,root,id,!adoption);
+  if(adoption){
+    if(value.sites[id])throw new Error('网站编号已在接管期间登记。');
+    value.sites[id]={root,autostart:false,adoption};
+  }
+});
+atomic(journal,{...record,status:'selected'});
     return {id,root,point,before,after,programId:p.manifest.id};
-  }catch(error){restoreCheckpoint(point,root);atomic(journal,{version:1,status:'rolled-back',root,point,error:String(error)});throw error;}
+  }catch(error){restoreAdoption(home,root,record,error);throw error;}
   });
+}
+export function settleRegistration(home:string,root:string,record:any,keep:boolean){
+  if(!record.adoption)return;
+  updateInstallation(home,install=>{
+    const entry=install.sites[record.id];
+    if(!entry && !keep)return;
+    if(!entry || canonical(entry.root)!==canonical(root) || (entry.adoption!==record.adoption && !(!entry.adoption&&(keep||record.writesEnabled))))
+      throw new Error('接管期间登记已变化，未修改其他登记。');
+    if(keep)delete entry.adoption;
+    else delete install.sites[record.id];
+  });
+}
+/** Caller holds the site maintenance lease and has already confirmed shutdown. */
+export function restoreAdoption(home:string,root:string,record:any,error?:unknown){
+  atomic(join(root,'.weava-update.json'),{...record,status:'restoring'});
+  restoreCheckpoint(record.point,root);
+  settleRegistration(home,root,record,false);
+  atomic(join(root,'.weava-update.json'),{...record,status:'rolled-back',error:error?String(error):undefined});
 }
 export function checkFeatures(root:string,features:FeatureId[]){
   features=validateFeatures(features);const current=descriptor(root).features;

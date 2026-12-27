@@ -1,10 +1,8 @@
 import {
   WeavaError,
-  contentBlockIssues,
   effectiveFields,
   entrySchema,
   fieldIssues,
-  type Entry,
   type FieldDefinition,
   type PublishedEntry,
   type Release,
@@ -15,7 +13,7 @@ import { join } from 'node:path';
 import { digest } from '../../runtime-common/src/identity.ts';
 import { validateFields } from './documents.ts';
 import { entrySummary, validateEditorial } from './editorial.ts';
-import { validateLayouts } from './layouts.ts';
+import { validateLayouts, visitBlocks } from './layouts.ts';
 import type { PublicationSite } from './publication-context.ts';
 import { validatedReferences, validationRuntimeIdentity,immutableDigest } from './publication-validation.ts';
 import {BoundedCache} from './cache.ts';
@@ -24,7 +22,7 @@ import { publishedHasBlocks, publishedObjectKey } from './release-reader.ts';
 import { renderBlocks, renderNavigation, resolveContentLinks } from './render.ts';
 import { validateSeo } from './seo.ts';
 import { siteRoutes } from './site-routes.ts';
-import {publicationContentIssues} from './content-validation.ts';
+import {assertContentBlocks, publicationContentIssues} from './content-validation.ts';
 import {readonlyView} from './readonly-view.ts';
 const checkedEntries=new WeakMap<object,BoundedCache<string,boolean>>();
 
@@ -53,11 +51,7 @@ export function validatePublicationEntries(
       throw new WeavaError('内容类型不存在：' + entry.type);
     if (definition)
       validateFields(effectiveFields(definition.fields, site.fieldWidgets), entry.fields);
-    if (entry.kind === 'content' && definition) {
-      const blocked = contentBlockIssues(entryBlocks, definition);
-      if (blocked.length)
-        throw new WeavaError(blocked.map((issue) => issue.message).join('；'), 400, blocked);
-    }
+    if (entry.kind === 'content' && definition) assertContentBlocks(entryBlocks, definition);
     cache.set(checkKey,true,checkKey.length*2+32);
   }
   return paths;
@@ -156,17 +150,10 @@ export function validatePublicationRelease(
     }
     for (const path of refs.links) if (!validPath(path)) missing.push({ id: entry.id, path });
     // Explicit block references must not silently disappear at runtime.
-    const blocks = (items: Entry['blocks']) =>
-      items.forEach((block) => {
-        if (
-          block.type === 'content-detail' &&
-          block.props.entryId &&
-          !entries.has(block.props.entryId)
-        )
-          missing.push({ id: entry.id, blockId: block.id, reference: block.props.entryId });
-        blocks(block.children ?? []);
-      });
-    if (publishedHasBlocks(entry)) blocks(entry.blocks);
+    if (publishedHasBlocks(entry)) visitBlocks(entry.blocks, (block) => {
+      if (block.type === 'content-detail' && block.props.entryId && !entries.has(block.props.entryId))
+        missing.push({ id: entry.id, blockId: block.id, reference: block.props.entryId });
+    });
   }
   if (missing.length) throw new WeavaError('内容或媒体引用无效。', 400, missing.slice(0, 30));
   try {

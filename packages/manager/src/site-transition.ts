@@ -1,8 +1,15 @@
-import { existsSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { adoptSite, restoreCheckpoint } from './operations.ts';
-import { loadInstallation, siteRoot, json, atomic } from './state.ts';
+import { adoptSite, restoreAdoption, settleRegistration, withLease } from './operations.ts';
+import {
+  assertSiteIdentity,
+  programFor,
+  loadInstallation,
+  siteRoot,
+  json,
+  atomic,
+} from './state.ts';
 import { protectedUpgrade, type UpgradeOptions } from './upgrade.ts';
+import { withUpgradeLock } from './upgrade-state.ts';
 import { requestHost } from './host.ts';
 import { checkService } from './service-check.ts';
 import { ensureManager } from './site-service.ts';
@@ -18,48 +25,57 @@ export async function transitionSite(
 ) {
   const install = loadInstallation(home),
     root = adoptPath ? resolve(adoptPath) : siteRoot(install, id ?? defaultSite ?? 'demo');
+  const site = json(join(root, 'site.json'));
+  const selector = id ?? defaultSite ?? 'demo';
   const chosenId =
-    id ??
-    (existsSync(join(root, 'site.json')) ? json(join(root, 'site.json')).id : undefined) ??
-    basename(root);
-  if (install.sites[chosenId] && json(join(root, 'site.json')).version === 2) {
-    await ensureManager(home);
+    (adoptPath ? id : install.sites[selector] ? selector : undefined) ?? site.id ?? basename(root);
+  assertSiteIdentity(install, root, chosenId, !adoptPath || !!options.check);
+  if (install.sites[chosenId] && site.version === 2) {
+    await ensureManager(home, false);
     return protectedUpgrade(home, root, chosenId, programId, buildId, options);
   }
-  let wasRunning = false;
-  try {
-    const state = await requestHost(home, 'status');
-    wasRunning = state.sites.some((s: any) => s.id === chosenId && s.status === 'running');
-    if (wasRunning) await requestHost(home, 'stop', { id: chosenId });
-  } catch (e: any) {
-    if (wasRunning) throw e;
-  }
-  let result: Awaited<ReturnType<typeof adoptSite>> | undefined;
-  try {
-    result = await adoptSite(home, root, chosenId, programId, buildId);
-    await ensureManager(home);
-    await requestHost(home, 'start', { id: chosenId, validation: true });
-    await checkService(root, { homepage: true });
-    await requestHost(home, 'activate', { id: chosenId });
-    const journal = json(join(root, '.weava-update.json'));
-    atomic(join(root, '.weava-update.json'), {
-      ...journal,
-      status: 'complete',
-      completedAt: new Date().toISOString(),
-    });
-    return { ...result, verified: true };
-  } catch (e) {
-    await requestHost(home, 'stop', { id: chosenId }).catch(() => {});
-    if (result) {
-      restoreCheckpoint(result.point, root);
-      const journal = json(join(root, '.weava-update.json'));
-      atomic(join(root, '.weava-update.json'), {
-        ...journal,
-        status: 'rolled-back',
-        error: String(e),
-      });
+  return withUpgradeLock(root, async () => {
+    assertSiteIdentity(loadInstallation(home), root, chosenId);
+    const status = await ensureManager(home, false);
+    if (
+      status.sites.some((s: any) => s.id === chosenId && ['running', 'starting'].includes(s.status))
+    )
+      throw new Error('接管前请先停止旧网站。');
+    const result = await adoptSite(home, root, chosenId, programId, buildId);
+    const path = join(root, '.weava-update.json');
+    const journal = json(path);
+    try {
+      await requestHost(home, 'start', { id: chosenId, validation: true });
+      await requestHost(home, 'initialize', { id: chosenId });
+      await checkService(root, { homepage: true });
+      atomic(path, { ...journal, status: 'activating', writesEnabled: true });
+    } catch (error) {
+      try {
+        const stopped = await requestHost(home, 'stop', { id: chosenId });
+        if (stopped.status !== 'stopped') throw new Error('未确认网站已停止。');
+        await withLease(home, root, programFor(install, result.programId), async () =>
+          restoreAdoption(home, root, journal, error),
+        );
+      } catch (recovery) {
+        throw new Error(
+          String(error) + '；接管恢复尚未完成，请执行 site recover。' + String(recovery),
+        );
+      }
+      throw error;
     }
-    if (wasRunning) await requestHost(home, 'start', { id: chosenId }).catch(() => {});
-    throw e;
-  }
+    // Activation can accept writes before its acknowledgement reaches the caller.
+    try {
+      await requestHost(home, 'activate', { id: chosenId });
+      settleRegistration(home, root, journal, true);
+      atomic(path, {
+        ...journal,
+        status: 'complete',
+        writesEnabled: true,
+        completedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      throw new Error(String(error) + '；网站可能已接收写入，已保留数据，请执行 site recover。');
+    }
+    return { ...result, verified: true };
+  });
 }

@@ -1,8 +1,11 @@
 import { WeavaError, type Layout, type PublishOptions, type Settings } from '@weava/contracts';
+import { applicationFor } from './settings-intent.ts';
+import { assertContentBlocks } from './content-validation.ts';
 import { layouts } from './layouts.ts';
 import { RetryablePublicationConflict, type PublicationSite } from './publication-context.ts';
 import { publicationInput, type PublicationInput } from './publication-inputs.ts';
 export function publicationSnapshot(site: PublicationSite, options: PublishOptions) {
+  const application = applicationFor(site.store, options);
   const inputs: PublicationInput[] = [];
   const watch = (scope: string, ids?: string[]) =>
     inputs.push(publicationInput(site.store.raw, scope, ids));
@@ -52,7 +55,7 @@ export function publicationSnapshot(site: PublicationSite, options: PublishOptio
   if (scope === 'all') watch('entry');
   else if (scope === 'entries') watch('entry', options.ids ?? []);
   if (!previous || scope === 'all' || scope === 'settings') watch('settings');
-  if (!previous || scope === 'all' || scope === 'entries') watch('type');
+  if (scope === 'all' || (!previous && scope !== 'entries')) watch('type');
   if (scope === 'all' || scope === 'routes') watch('redirect');
   if (!previous || scope === 'all' || scope === 'layouts') watch('layout');
   if (!previous || ['all', 'settings', 'terms'].includes(scope)) watch('term');
@@ -61,10 +64,14 @@ export function publicationSnapshot(site: PublicationSite, options: PublishOptio
     ['entries', 'layouts', 'terms', 'routes'].includes(scope) && previous
       ? previous.settings
       : snapshot.settings.value;
+  // An entry consumes the published definition of its type. Introduce a new
+  // definition only when a selected entry has no public definition yet.
   const types =
-    ['settings', 'layouts', 'terms', 'routes'].includes(scope) && previous
-      ? previous.types
-      : snapshot.types;
+    scope === 'entries'
+      ? [...(previous?.types ?? [])]
+      : previous && scope !== 'all'
+        ? [...previous.types]
+        : snapshot.types;
   const selected = scope === 'entries' ? new Set(options.ids!) : null;
   if (selected)
     for (const id of selected) {
@@ -76,22 +83,52 @@ export function publicationSnapshot(site: PublicationSite, options: PublishOptio
   if (options.versions) {
     if (!selected || Object.keys(options.versions).some((id) => !selected.has(id)))
       throw new WeavaError('指定修订必须属于本次选择的内容。');
+    const historicalTypes = new Set<string>();
     for (const [id, revision] of Object.entries(options.versions)) {
       const historical = site.store.raw
-        .prepare(
-          "SELECT data,created_at FROM revisions WHERE scope='entry' AND id=? AND revision=?",
-        )
+        .prepare("SELECT data,created_at FROM revisions WHERE scope='entry' AND id=? AND revision=?")
         .get(id, revision) as { data: string; created_at: string } | undefined;
       if (!historical) throw new WeavaError('指定的内容修订不存在：' + id, 404);
       const index = snapshot.drafts.findIndex((row) => row.id === id);
+      const value = JSON.parse(historical.data);
+      // A superseded revision was never checked by saveType against today's rules.
+      // Validate its blocks without publishing the working type definition.
+      if (
+        snapshot.drafts[index].revision !== revision &&
+        value.kind === 'content' &&
+        value.status !== 'archived' &&
+        value.blocks?.length
+      ) {
+        const definition = snapshot.types.find((type) => type.id === value.type);
+        if (definition) assertContentBlocks(value.blocks, definition);
+        historicalTypes.add(value.type);
+      }
       snapshot.drafts[index] = {
         id,
         revision,
-        value: JSON.parse(historical.data),
+        value,
         updatedAt: historical.created_at,
       };
     }
+    if (historicalTypes.size) watch('type', [...historicalTypes]);
   }
-  return { inputs, watch, scope, snapshot, previous, settings, types, selected };
+  if (selected) {
+    const known = new Set(types.map((type) => type.id));
+    const missing = new Set(
+      snapshot.drafts
+        .filter(
+          (row) =>
+            row.value.kind === 'content' &&
+            row.value.status !== 'archived' &&
+            !known.has(row.value.type),
+        )
+        .map((row) => row.value.type),
+    );
+    if (missing.size) {
+      watch('type', [...missing]);
+      types.push(...snapshot.types.filter((type) => missing.has(type.id)));
+    }
+  }
+  return { inputs, watch, scope, snapshot, previous, settings, types, selected, application };
 }
 export type PublicationSnapshot = ReturnType<typeof publicationSnapshot>;

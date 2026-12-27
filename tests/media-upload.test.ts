@@ -105,6 +105,7 @@ it('recovers the durable file after an interrupted database commit without publi
     const result=await completeMediaUpload(site,upload.id,job.id);
     expect(readFileSync(join(site.root,result.value.url.slice(1)),'utf8')).toBe('recover');
     expect(mediaUploadStatus(site,upload.id).status).toBe('complete');
+    expect(site.job(job.id)).toMatchObject({status:'complete',result:{id:result.id}});
     expect(site.store.list('media')).toHaveLength(1);
   }finally{runner.stop();site.close();}
 });

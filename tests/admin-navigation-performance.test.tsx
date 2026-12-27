@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../apps/admin/src/App.tsx';
 import { adminQueries } from '../apps/admin/src/query-cache.ts';
-const mocks = vi.hoisted(() => ({ api: vi.fn(), flush: vi.fn(), prepare: vi.fn(), select: vi.fn(), clear: vi.fn(), onPublished: undefined as undefined | ((review:any) => Promise<void>), selection: { current: 0 }, session: { record: null as any }, publication: {} as any, settings: { state: {}, resumePending: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ api: vi.fn(), flush: vi.fn(), prepare: vi.fn(), select: vi.fn(), clear: vi.fn(), onPublished: undefined as undefined | ((review:any) => Promise<void>), selection: { current: 0 }, session: { record: null as any }, publication: {} as any }));
 vi.mock('../apps/admin/src/api.ts', () => ({ api: Object.assign(mocks.api, { request: mocks.api }) }));
 vi.mock('../apps/admin/src/EditSessions.tsx', () => ({ useEditSessions: () => ({ flush: mocks.flush, prepare: mocks.prepare }) }));
 vi.mock('../apps/admin/src/Fields.tsx', () => ({ FieldWidgetsProvider: ({ children }: any) => children }));
@@ -13,7 +13,6 @@ vi.mock('../apps/admin/src/useContentWorkspace.ts', () => ({ useContentWorkspace
   return {editor:{record:mocks.session.record,dirty:false},library:{setStatus:vi.fn(),setLibraryPage:vi.fn()},dialogs:{},navigation:{current:()=>mocks.session.record,version:()=>mocks.selection.current,cancelSelection:()=>{++mocks.selection.current;},select:mocks.select,finishPublication:()=>{mocks.clear();update(value=>value+1);return true;},clear:(...args:any[])=>{mocks.clear(...args);update(value=>value+1);}}};
 } }));
 vi.mock('../apps/admin/src/usePublication.ts', () => ({ usePublication: () => mocks.publication }));
-vi.mock('../apps/admin/src/useSettingsApplication.ts', () => ({ useSettingsApplication: () => mocks.settings }));
 vi.mock('../apps/admin/src/ContentLibrary.tsx', () => ({ ContentLibrary: () => <p>文章列表</p> }));
 vi.mock('../apps/admin/src/NotesLibrary.tsx', () => ({ NotesLibrary: () => <p>笔记列表</p> }));
 vi.mock('../apps/admin/src/NoteEditor.tsx', () => ({ NoteEditor: () => null }));

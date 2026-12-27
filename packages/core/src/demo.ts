@@ -1,7 +1,7 @@
 import {Site} from './site.ts';
 import {entrySchema,type Block} from '@weava/contracts';
 import {uuid} from '../../runtime-common/src/identity.ts';
-export function seedDemo(site: Site, theme = site.settings().value.theme) {
+export function seedDemo(site: Pick<Site, 'publish' | 'saveEntry' | 'saveSettings' | 'saveType' | 'settings' | 'store'>, theme = site.settings().value.theme) {
   if (site.store.list('entry').length) return;
   const types = [
     ['post', '文章', '/blog/'],

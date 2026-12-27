@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type {Block,PublishedEntry,Release} from '@weava/contracts';
 import {plain,renderDocument} from './documents.ts';
 import {contentCover} from './entry-cover.ts';
+import {readCatalog} from './publication-pages.ts';
 import {releaseCatalog} from './release-reader.ts';
 import {WeavaError} from '@weava/contracts';
 
@@ -46,10 +47,13 @@ export function prepareCatalog(db:Database.Database,key:string,catalog:{key:stri
   const known=db.prepare('SELECT 1 FROM publication_catalog_items WHERE key=?');
   const base=(db.prepare('SELECT key FROM publication_catalogs WHERE id=1').get() as {key:string}|undefined)?.key;
   const previous=new Map((db.prepare('SELECT c.id,m.key FROM publication_catalog_entries c JOIN publication_catalog_items m ON m.row=c.entry_row WHERE c.catalog_id=1').all() as {id:string;key:string}[]).map(item=>[item.id,item.key]));
-  const entries=catalog.map(item=>{const e=item.summary,same=previous.get(e.id)===item.key;previous.delete(e.id);return {
+  const entries=catalog.map(item=>{const e=item.summary,same=previous.get(e.id)===item.key;previous.delete(e.id);
+    const serialize=()=>[item.key,e.type??'post',e.author??'',(e.title+' '+e.description).normalize('NFKC').toLowerCase(),JSON.stringify(e),e.indexable?1:0] as [string,string,string,string,string,number];
+    const prepared=same?undefined:serialize();
+    return {
     same,
-    known:!!known.get(item.key),
-    metadata:[item.key,e.type??'post',e.author??'',(e.title+' '+e.description).normalize('NFKC').toLowerCase(),JSON.stringify(e),e.indexable?1:0] as [string,string,string,string,string,number],
+    known:same||!!known.get(item.key),
+    metadata:()=>prepared??serialize(),
     order:[e.id,e.kind,e.visibility??'public',e.title,e.updatedAt??'',e.publishedAt??'',item.key] as [string,string,string,string,string,string,string],
   };});
   return {key,base,removed:[...previous.keys()],entries};
@@ -70,11 +74,11 @@ export function writeCatalog(db:Database.Database,prepared:ReturnType<typeof pre
   for(const item of prepared.entries){
     if(reuse&&item.same)continue;
     remove.run(item.order[0]);
-    if(!item.known)insertMetadata.run(...item.metadata);
+    if(!item.known)insertMetadata.run(...item.metadata());
     if(!insert.run(1,...item.order).changes){
       // History maintenance can remove a previously known derivative between
       // preparation and commit. Recreate it from the already serialized value.
-      insertMetadata.run(...item.metadata);
+      insertMetadata.run(...item.metadata());
       if(!insert.run(1,...item.order).changes)throw new WeavaError('无法建立公开版本目录。');
     }
   }
@@ -98,7 +102,7 @@ export function migratePublicationCatalog(db:Database.Database){
   const hasReleases=db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name IN ('state','releases')").get() as {n:number};
   const selected=hasReleases.n===2?db.prepare("SELECT json_extract(data,'$.catalogKey') key FROM releases WHERE id=(SELECT value FROM state WHERE key='release')").get() as {key:string}|undefined:undefined;
   const current=selected?.key?db.prepare("SELECT key,data FROM publication_objects WHERE key=? AND kind='catalog'").get(selected.key):db.prepare("SELECT key,data FROM publication_objects WHERE kind='catalog' ORDER BY rowid DESC LIMIT 1").get();
-  if(current){const row=current as {key:string;data:string};writeCatalog(db,prepareCatalog(db,row.key,JSON.parse(row.data)));}
+  if(current){const row=current as {key:string;data:string};writeCatalog(db,prepareCatalog(db,row.key,readCatalog(db,row.data)));}
 }
 
 /** Add navigation data to existing derivatives without changing immutable objects. */

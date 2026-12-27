@@ -1,7 +1,7 @@
 import type { Job } from '@weava/contracts';
 import type { Site } from './site.ts';
 
-type MediaJobs = Pick<Site, 'media' | 'updateJob'>;
+export type MediaJobs = Pick<Site, 'media' | 'updateJob'>;
 export function mediaOptimizationStarted(site: MediaJobs, job: Job) {
   site.updateJob(job.id, { message: '正在优化图片，原图已可使用' });
 }

@@ -1,8 +1,7 @@
+import { queryFields } from './list-options.ts';
 import {
   WeavaError,
-  fieldSchema,
-  isNoteType,
-  type FieldDefinition,
+  type Entry,
   type ContentQuery,
   type PageResult,
   type PublishedEntry,
@@ -11,7 +10,6 @@ import {
 } from '@weava/contracts';
 import type { Site } from './site.ts';
 import { wordpressArchivePage, wordpressPagePath } from './wordpress-archives.ts';
-import type { Entry } from '@weava/contracts';
 import type { EntryRepository } from './entry-repository.ts';
 import {
   paginate,
@@ -19,7 +17,6 @@ import {
   taxonomyIds,
   queryOrder,
   compareContent,
-  contentSqlFilters,
 } from './query-rules.ts';
 export { paginate, validateQueryFields, taxonomyIds } from './query-rules.ts';
 export function queryPublished(
@@ -92,11 +89,7 @@ export const queryReferences = (
 ) => site.entryStore.references(input);
 
 export function contentQuery(params: URLSearchParams): ContentQuery {
-  const fields = Object.fromEntries(
-    [...params]
-      .filter(([key, value]) => key.startsWith('field.') && value !== '')
-      .map(([key, value]) => [key.slice(6), value]),
-  );
+  const fields = queryFields(params);
   const kind = params.get('kind');
   if (kind && !['content', 'page'].includes(kind)) throw new WeavaError('内容种类无效。');
   return {

@@ -36,7 +36,7 @@ export interface ImportOptions {
   dryRun?: boolean;
   revisions?: Record<string, number>;
 }
-export function exportSite(site: Site) {
+export function exportSite(site: Pick<Site, 'settings' | 'store' | 'terms'>) {
   return {
     version: 1 as const,
     settings: site.settings().value,
@@ -56,11 +56,18 @@ function fingerprint(scope: string, value: any) {
   return digest(canonicalJson(comparable(scope, value)));
 }
 
-export function importSite(site: Site, source: SiteExchange, options: ImportOptions = {}) {
+export type ImportSite = Pick<
+  Site,
+  | 'root' | 'store' | 'terms' | 'entryStore' | 'settings' | 'extensionBlockDefinitions'
+  | 'fieldWidgets' | 'validateBlocks' | 'saveTerm' | 'saveSettings' | 'saveType' | 'saveEntry'
+>;
+export type MediaImportSite = ImportSite & Pick<Site, 'media' | 'jobStore'>;
+
+export function importSite(site: ImportSite, source: SiteExchange, options: ImportOptions = {}) {
   if(options.dryRun)return previewImport(site,preview=>applyImport(preview,source,options));
   return applyImport(site,source,options);
 }
-function applyImport(site:Site,source:SiteExchange,options:ImportOptions){
+function applyImport(site:ImportSite,source:SiteExchange,options:ImportOptions){
   if (source?.version !== 1) throw new WeavaError('不支持这个站点交换格式版本。');
   if (options.mode && !['create', 'merge'].includes(options.mode))
     throw new WeavaError('导入方式无效。');

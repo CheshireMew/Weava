@@ -4,7 +4,7 @@ import {digest} from '../../runtime-common/src/identity.ts';
 import {searchDatasetSchema} from '../../contracts/src/search-data.ts';
 export { searchDatasetSchema, type SearchDataset } from '../../contracts/src/search-data.ts';
 
-export function importSearchData(site: Site, input: unknown) {
+export function importSearchData(site: Pick<Site, 'store'>, input: unknown) {
   const dataset = searchDatasetSchema.parse(input);
   if (dataset.start > dataset.end) throw new WeavaError('数据时间窗口无效。');
   const seen = new Set<string>();
@@ -25,7 +25,7 @@ export function importSearchData(site: Site, input: unknown) {
   site.store.put('search-data', dataset.id, dataset, null, '导入搜索观测');
   return { id: dataset.id, imported: dataset.rows.length, rows: dataset.rows.length, unchanged: false };
 }
-export function searchDataReport(site: Site) {
+export function searchDataReport(site: Pick<Site, 'store' | 'visibleRelease'>) {
   const release = site.visibleRelease(), entryFor = (value: string) => {
     try { const parsed = new URL(value), base = new URL(release?.settings.domain || 'http://localhost'); return parsed.origin === base.origin ? release?.entries.find((entry) => entry.path === parsed.pathname)?.id ?? null : null; } catch { return null; }
   };

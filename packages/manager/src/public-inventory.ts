@@ -1,8 +1,10 @@
+import {expandCatalog} from '../../runtime-common/src/catalog-pages.ts';
+import { feedFile } from './recovery.ts';
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync,readFileSync,readdirSync,lstatSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {siteRoutes} from '../../core/src/site-routes.ts';
+import {siteRoutes} from '../../runtime-common/src/site-routes.ts';
 
 /** Read deployment metadata without importing a newer database core or migrating. */
 export function publicInventory(root:string){
@@ -15,7 +17,7 @@ export function publicInventory(root:string){
   const settings=raw?(raw.storageVersion===2?object(raw.settingsKey):raw.settings):JSON.parse(String(db.prepare("SELECT data FROM records WHERE scope='settings' AND id='site'").get()?.data??'{}'));
   let entries:any[]=raw?.entries??[];
   if(raw?.storageVersion===2){
-   if(raw.catalogKey)entries=object(raw.catalogKey).map((item:any)=>item.summary);
+   if(raw.catalogKey)entries=expandCatalog<any>(object(raw.catalogKey),object).map((item:any)=>item.summary);
    else entries=raw.entryKeys.map((key:string)=>JSON.parse(String(db.prepare("SELECT json_remove(data,'$.document','$.blocks','$.html','$.compatibility','$.source') data FROM publication_objects WHERE key=?").get(key)?.data)));
   }
   const redirects=raw?(raw.storageVersion===2?object(raw.redirectsKey):raw.redirects??{}):{};
@@ -43,7 +45,7 @@ export function siteStamp(root:string){
  if(existsSync(business)){const db=new DatabaseSync(business,{readOnly:true});try{for(const name of ['website_data','website_migrations'])for(const row of db.prepare('SELECT * FROM '+name+' ORDER BY 1,2').iterate())hash.update(JSON.stringify(row));}finally{db.close();}}
  for(const name of ['site.json','program.json','cli-token'])if(existsSync(join(root,name)))hash.update(readFileSync(join(root,name)));
  for(const folder of ['extensions','themes','imports','public']){
-  const visit=(base:string,relative='')=>{if(!existsSync(base))return;for(const name of readdirSync(base).sort()){const file=join(base,name),key=(relative+'/'+name).replaceAll('\\','/'),stat=lstatSync(file);if(stat.isSymbolicLink()||folder==='extensions'&&(key==='/state'||key.startsWith('/state/')))continue;if(stat.isDirectory())visit(file,key);else if(folder==='extensions'||folder==='public'||/\.(json|css|js|mjs)$/i.test(name))hash.update(key).update(readFileSync(file));}};visit(join(root,folder));
+  const visit=(base:string,relative='')=>{if(!existsSync(base))return;for(const name of readdirSync(base).sort()){const file=join(base,name),key=(relative+'/'+name).replaceAll('\\','/'),stat=lstatSync(file);if(stat.isSymbolicLink()||folder==='extensions'&&(key==='/state'||key.startsWith('/state/')))continue;if(stat.isDirectory())visit(file,key);else if(folder==='extensions'||folder==='public'||/\.(json|css|js|mjs)$/i.test(name))feedFile(file,hash.update(key));}};visit(join(root,folder));
  }
  return hash.digest('hex');
 }

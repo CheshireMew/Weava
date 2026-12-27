@@ -33,7 +33,9 @@ export function serveTasks(root: string) {
           process.send!({
             type: 'result',
             id: message.id,
-            error: { message: error.message, status: error.status ?? 500, details: error.details },
+            error: ['SQLITE_BUSY','SQLITE_LOCKED'].includes(error.code)
+              ? {message:'数据库正忙，请稍后重试。',status:503}
+              : { message: error.message, status: error.status ?? 500, details: error.details },
           });
       }
     });

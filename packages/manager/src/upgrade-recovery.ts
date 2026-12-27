@@ -2,9 +2,19 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { requestHost } from './host.ts';
 import { maintenance, proxyDirectory } from './proxy.ts';
-import { atomic, descriptor, json, loadInstallation, programFor } from './state.ts';
+import { atomic, canonical, json, loadInstallation, programFor } from './state.ts';
 import { restoreUpgradeData, startCheckedSite, verifyActivatedProxy } from './upgrade-service.ts';
 import { hasEnteredActivation, hasStopped, withUpgradeLock, type UpgradeAttempt } from './upgrade-state.ts';
+const pendingPreparations=new Set(['maintenance','stopped','recovery-required']);
+
+/** An interrupted online preparation owns recovery even before a migration
+ * journal has been written. A completed adoption may still be on disk. */
+export function needsOnlineRecovery(root:string,record:any) {
+  const file=join(root,'.weava-preparation.json');
+  if(!existsSync(file))return false;
+  if(!record?.adoption||record.online)return true;
+  return ['complete','rolled-back'].includes(record.status) && pendingPreparations.has(json(file).status);
+}
 export async function failUpgrade(attempt: UpgradeAttempt, error: unknown): Promise<never> {
   const { home, root, id, candidate, prior, journalFile, preparationFile, wasRunning } = attempt.context;
   const { operation } = attempt;
@@ -29,7 +39,7 @@ export async function failUpgrade(attempt: UpgradeAttempt, error: unknown): Prom
       writesEnabled: true,
       work,
       prior,
-      wasRunning,
+      wasRunning, launch: attempt.context.launch,
       error: String(error),
     });
     throw new Error(
@@ -53,14 +63,14 @@ export async function failUpgrade(attempt: UpgradeAttempt, error: unknown): Prom
         json(journalFile).online?.operation === operation
       )
         throw new Error('迁移恢复尚未完成，请执行 site recover。');
-      await startCheckedSite(home, root, id);
+      await startCheckedSite(home, root, id, false, attempt.context.launch);
       recovered = true;
     } catch (recoveryError) {
       atomic(preparationFile, {
         version: 1,
         operation,
-        status: 'recovery-required',
-        work,
+        id, status: 'recovery-required',
+        wasRunning, launch: attempt.context.launch, work,
         error: String(error),
         recoveryError: String(recoveryError),
       });
@@ -83,19 +93,34 @@ export async function failUpgrade(attempt: UpgradeAttempt, error: unknown): Prom
 }
 export async function restoreOriginalStoppedState(attempt: UpgradeAttempt) {
   const { home, id, wasRunning, options } = attempt.context;
-  if (!wasRunning && !hasEnteredActivation(attempt) && (options.check || attempt.phase !== 'complete')) {
+  if (!wasRunning && !options.check && !hasEnteredActivation(attempt) && attempt.phase !== 'complete') {
     try { await requestHost(home, 'stop', { id }); }
     catch (error) { throw new Error((attempt.failure ? String(attempt.failure) + '；' : '') + '无法恢复网站原先的停止状态，请检查 host status：' + String(error)); }
   }
 }
 export async function recoverProtected(home: string, root: string, restoreData = false) {
   return withUpgradeLock(root, async () => {
-    const file = join(root, '.weava-preparation.json'),
-      prepared = json<any>(file),
-      id = descriptor(root).id;
-    const journalFile = join(root, '.weava-update.json'),
-      journal = existsSync(journalFile) ? json<any>(journalFile) : null;
-    if (journal?.writesEnabled && journal.status !== 'rolled-back' && !restoreData) {
+    const file = join(root, '.weava-preparation.json');
+    const prepared = json<any>(file);
+    const journalFile = join(root, '.weava-update.json');
+    const record = existsSync(journalFile) ? json<any>(journalFile) : null;
+    // The descriptor and program selection are themselves being restored.
+    const target = canonical(root);
+    const registrations = Object.entries(loadInstallation(home).sites).filter(([,site])=>canonical(site.root)===target);
+    if(registrations.length!==1) throw new Error('无法从登记目录确定待恢复的网站。');
+    const id=registrations[0][0];
+    if((record?.id && record.id!==id) || (record?.root && canonical(record.root)!==target) ||
+       (prepared.id && prepared.id!==id)) throw new Error('升级记录与登记网站不一致。');
+    const pendingPreparation = pendingPreparations.has(prepared.status);
+    const differentOperation=record && record.online?.operation!==prepared.operation;
+    // A newer preparation can stop before it has created a checkpoint. Never
+    // borrow the completed migration or activation marker of an older operation.
+    const superseded=pendingPreparation && differentOperation && ['complete','rolled-back'].includes(record.status);
+    const journal=superseded?null:record;
+    const marker=join(proxyDirectory(home,id),'active.json');
+    const owner=journal?.online?.operation??prepared.operation;
+    if(existsSync(marker)&&json(marker).operation!==owner)throw new Error('维护标记不属于待恢复的升级，未修改网站。');
+    if (journal?.writesEnabled && journal.status!=='restoring' && journal.status !== 'rolled-back' && !restoreData) {
       if (
         journal.status === 'complete' &&
         !['stopped', 'maintenance', 'activation-failed'].includes(prepared.status)
@@ -105,7 +130,7 @@ export async function recoverProtected(home: string, root: string, restoreData =
       // The journal must remain pending until recovery has verified the real
       // service. Validation startup keeps a restarted instance behind maintenance
       // while allowing the existing upgrade journal to remain authoritative.
-      await startCheckedSite(home, root, id, true);
+      await startCheckedSite(home, root, id, true, journal.launch ?? prepared.launch);
       await requestHost(home, 'activate', { id });
       maintenance(home, id, false, operation);
       try {
@@ -124,9 +149,6 @@ export async function recoverProtected(home: string, root: string, restoreData =
         throw error;
       }
     }
-    const pendingPreparation = ['maintenance', 'stopped', 'recovery-required'].includes(
-      prepared.status,
-    );
     const pendingJournal = journal && !['complete', 'rolled-back'].includes(journal.status);
     const restore =
       !!journal?.point &&
@@ -145,9 +167,10 @@ export async function recoverProtected(home: string, root: string, restoreData =
     if (pendingJournal && !restore)
       throw new Error('升级恢复记录不完整，未修改网站；请检查 .weava-update.json。');
     const operation = restore ? journal.online.operation : prepared.operation;
-    const marker = join(proxyDirectory(home, id), 'active.json');
-    if (existsSync(marker) && ![operation, prepared.operation].includes(json(marker).operation))
-      throw new Error('维护标记不属于待恢复的升级，未修改网站。');
+    if(restore){
+      maintenance(home,id,true,operation);
+      atomic(file,{...prepared,id,operation,status:'recovery-required'});
+    }
     await requestHost(home, 'stop', { id });
     // The committed migration journal remains authoritative even for old sites
     // whose preparation record was overwritten by an earlier --check.
@@ -155,7 +178,7 @@ export async function recoverProtected(home: string, root: string, restoreData =
       const p = programFor(loadInstallation(home), journal.programId);
       await restoreUpgradeData(home, root, p, journal.point, journalFile);
     }
-    await startCheckedSite(home, root, id);
+    if(prepared.wasRunning!==false)await startCheckedSite(home, root, id, false, journal?.launch ?? prepared.launch);
     if (existsSync(marker)) maintenance(home, id, false, json(marker).operation);
     atomic(file, {
       ...prepared,

@@ -1,3 +1,6 @@
+import { appendFileSync, closeSync, openSync, readSync, fstatSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Job } from '@weava/contracts';
 import { open } from 'node:fs/promises';
 import { WeavaError } from '@weava/contracts';
 export const LOG_PAGE_BYTES = 20000;
@@ -19,4 +22,19 @@ export async function readJobLog(file: string, offset = 0) {
     const start=nominal+from,end=nominal+to;
     return {text:buffer.subarray(from,to).toString('utf8'),start,end,total,truncated:end<total,unit:'bytes' as const};
   } finally { await handle.close(); }
+}
+
+/** Only record transitions once their transaction has committed. Reserve one
+ * bounded final line even when the worker's diagnostic stream hit its cap. */
+export function appendTerminalLog(root:string, job:Job) {
+  if (!['complete','cancelled','failed','recovery_required'].includes(job.status)) return;
+  const line = { status:job.status, jobId:job.id, operation:job.operation, message:job.message?.slice(-8192) };
+  try {
+    const fd = openSync(join(root,'logs',job.id+'.log'), 'a+');
+    try {
+      const {size} = fstatSync(fd), last = Buffer.alloc(1);
+      if (size) readSync(fd,last,0,1,size-1);
+      appendFileSync(fd, (size && last[0] !== 10 ? '\n' : '') + JSON.stringify(line)+'\n');
+    } finally { closeSync(fd); }
+  } catch (error) { console.error('任务终态日志写入失败',error); }
 }

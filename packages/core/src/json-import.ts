@@ -6,9 +6,9 @@ import {importRequestSchema} from '../../contracts/src/api-models.ts';
 import {importRequestBytes} from '../../contracts/src/import-limits.ts';
 import {spoolRequest,temporaryPath,type StagedRequest} from './temporary-files.ts';
 import {digestFile} from './file-io.ts';
-import {importSite} from './exchange.ts';
+import {importSite, type ImportSite} from './exchange.ts';
 
-export async function queueJsonImport(site:Site,jobs:JobRunner,request:Request){
+export async function queueJsonImport(site:Pick<Site, 'root' | 'settings' | 'store'>,jobs:JobRunner,request:Request){
   const staged=await spoolRequest(site,request,'import-json',importRequestBytes);
   const key=request.headers.get('Idempotency-Key')??undefined;
   try{return site.store.raw.transaction(()=>{
@@ -21,7 +21,7 @@ export async function queueJsonImport(site:Site,jobs:JobRunner,request:Request){
     site.store.raw.prepare('UPDATE staged_requests SET job_id=? WHERE id=?').run(job.id,staged.id);return job;
   }).immediate();}catch(error){site.store.raw.prepare('UPDATE staged_requests SET expires=0 WHERE id=?').run(staged.id);throw error;}
 }
-export function executeJsonImport(site:Site,jobId:string,payload:{requestId:string;sha256:string}){
+export function executeJsonImport(site:ImportSite & Pick<Site, 'updateJob'>,jobId:string,payload:{requestId:string;sha256:string}){
   const staged=site.store.raw.prepare("SELECT * FROM staged_requests WHERE id=? AND kind='import-json' AND job_id=?").get(payload.requestId,jobId) as StagedRequest|undefined;
   if(!staged)throw new WeavaError('导入暂存文件不存在。',404);
   const path=temporaryPath(site,staged.path);if(digestFile(path)!==payload.sha256)throw new WeavaError('导入文件校验失败。',409);

@@ -12,9 +12,9 @@ const entry=process.env.WEAVA_TEST_WEB_ENTRY;
 if(process.env.WEAVA_REQUIRE_HTTP_TESTS==='1'&&!entry)throw new Error('必须提供本次版本的编译 HTTP 入口，不能跳过生命周期测试。');
 const base=process.env.WEAVA_TEST_OUTPUT??'D:/Tools/cache/weava/tasks/audit-remediation-20261106';
 async function port(){const server=createServer();server.listen(0,'127.0.0.1');await once(server,'listening');const port=(server.address() as any).port;await new Promise<void>(resolve=>server.close(()=>resolve()));return port as number;}
-function control(child:ChildProcess,action:string,timeoutMs=1500){return new Promise<any>((resolve,reject)=>{
+function control(child:ChildProcess,action:string,timeoutMs=1500,intent?:'activate'|'cancel-drain'){return new Promise<any>((resolve,reject)=>{
  const id=randomUUID(),timer=setTimeout(()=>{child.off('message',receive);reject(new Error('control timed out: '+action));},timeoutMs+3000);
- const receive=(message:any)=>{if(message?.controlId!==id)return;clearTimeout(timer);child.off('message',receive);resolve(message);};child.on('message',receive);child.send({type:'weava-control',controlId:id,action,timeoutMs});
+ const receive=(message:any)=>{if(message?.controlId!==id)return;clearTimeout(timer);child.off('message',receive);resolve(message);};child.on('message',receive);child.send({type:'weava-control',controlId:id,action,timeoutMs,intent});
 });}
 interface RunningSite{root:string;origin:string;headers:Record<string,string>;child:ChildProcess}
 interface Options{media?:boolean;validation?:boolean;slow?:boolean;features?:string[];starting?:(value:RunningSite)=>Promise<void>}
@@ -119,6 +119,17 @@ describe('compiled HTTP lifecycle',{skip:!entry},()=>{
   expect(response?.status).toBe(503);expect(response?.headers.get('cache-control')).toBe('no-store');await response?.body?.cancel();
   await new Promise(r=>setTimeout(r,400));const site=new Site(root);try{expect(site.jobs()[0].status).toBe('queued');}finally{site.close();}
  }}),45000);
+ it('does not activate a validation site when an old or new host cancels a stop',async()=>fixture(async({root,child})=>{
+  const site=new Site(root);
+  try {
+   expect((await control(child,'resume',1500,'cancel-drain')).error).toMatch(/验证中/);
+   expect((await control(child,'drain')).value).toEqual({drained:true});
+   expect((await control(child,'resume')).error).toMatch(/验证中/);
+   expect(site.jobs()[0].status).toBe('queued');
+   expect((await control(child,'resume',1500,'activate')).value).toEqual({resumed:true});
+   await expect.poll(()=>site.jobs()[0].status,{timeout:5000}).not.toBe('queued');
+  } finally { site.close(); }
+ },{media:false,validation:true,slow:true}),45000);
  it('WVA-02 waits for downloads, resumes after drain timeout, and releases cancelled responses',async()=>fixture(async({origin,headers,child})=>{
   const download=await stalled(origin,headers);
   try{
