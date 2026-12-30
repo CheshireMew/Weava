@@ -50,6 +50,21 @@ export async function serveHost(home: string, autostart = true) {
     appendFileSync(file, bytes);
   }
   const sites = createSiteSupervisor(home, log);
+  let stopping: Promise<void> | undefined;
+  function shutdown(timeoutMs?: number) {
+    stopping ??= sites.shutdown(timeoutMs).then(
+      () => {
+        server.close(() => process.exit(0));
+        // Let the shutdown reply flush, but don't wait indefinitely for idle IPC clients.
+        setTimeout(() => process.exit(0), 1000).unref();
+      },
+      (error) => {
+        stopping = undefined;
+        throw error;
+      },
+    );
+    return stopping;
+  }
   const server = await listenHost(home, async (action, args) => {
     switch (action) {
       case 'status':
@@ -64,30 +79,27 @@ export async function serveHost(home: string, autostart = true) {
       case 'restart':
         return sites.restart(args.id, args.timeoutMs);
       case 'shutdown':
-        await sites.shutdown(args.timeoutMs);
-        setTimeout(() => {
-          server.close();
-          process.exit(0);
-        }, 100).unref();
+        await shutdown(args.timeoutMs);
         return { stopped: true };
       default:
         throw new Error('未知托管操作：' + action);
     }
   });
-  atomic(join(home, 'host.json'), {
-    pid: process.pid,
-    nonce: randomUUID(),
-    startedAt: new Date().toISOString(),
-  });
+  try {
+    atomic(join(home, 'host.json'), {
+      pid: process.pid,
+      nonce: randomUUID(),
+      startedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    server.close();
+    throw error;
+  }
+  const stopOnSignal = () => {
+    void shutdown().catch((error) => console.error(error));
+  };
+  process.on('SIGINT', stopOnSignal);
+  process.on('SIGTERM', stopOnSignal);
   for (const [id, site] of Object.entries(install.sites))
     if (autostart && site.autostart) void sites.start(id).catch((e) => log(id, String(e) + '\n'));
-  process.on('SIGINT', () => {
-    void sites
-      .shutdown()
-      .then(() => {
-        server.close();
-        process.exit(0);
-      })
-      .catch((error) => console.error(error));
-  });
 }

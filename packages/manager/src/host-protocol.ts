@@ -1,6 +1,8 @@
+import { once } from 'node:events';
 import { createServer, createConnection } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { listenUnixSocket } from './host-socket.ts';
 import { hash } from './state.ts';
 export function pipeName(home: string) {
   return process.platform === 'win32'
@@ -90,11 +92,14 @@ export async function listenHost(
       );
     });
   });
-  // A startup task has a different Windows logon token from an interactive CLI,
-  // even for the same account. Authenticate requests with the installation token.
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen({ path: pipeName(home), readableAll: true, writableAll: true }, resolve);
-  });
+  const path = pipeName(home);
+  const bind = async () => {
+    // A Windows startup task and the interactive CLI have different logon tokens.
+    // Authenticate requests with the installation token.
+    server.listen({ path, readableAll: true, writableAll: true });
+    await once(server, 'listening');
+  };
+  if (process.platform === 'win32') await bind();
+  else await listenUnixSocket(path, bind);
   return server;
 }
