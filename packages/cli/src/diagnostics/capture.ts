@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { processAlive } from '../../../runtime-common/src/process-owner.ts';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -165,7 +166,7 @@ export async function capturePageDiagnostics(options: CaptureOptions) {
 export function diagnosticControl(directory: string, command: 'marker' | 'stop', label?: string) {
   const root = resolve(directory), state = JSON.parse(readFileSync(join(root, 'session.json'), 'utf8'));
   if (state.phase !== 'recording') throw new Error('诊断当前不是录制状态：' + state.phase);
-  try { process.kill(state.pid, 0); } catch { throw new Error('录制进程已退出，可使用 diagnose report 读取保留的记录。'); }
+  if (!processAlive(state.pid, state.startedAt)) throw new Error('录制进程已退出，可使用 diagnose report 读取保留的记录。');
   appendFileSync(join(root, 'commands.ndjson'), JSON.stringify({ kind: command, at: Date.now(), label: label?.slice(0, 200) }) + '\n');
   return { requested: true, command, directory: root };
 }

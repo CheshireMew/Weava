@@ -1,6 +1,6 @@
 import {committedResult} from './job-receipts.ts';
 import { appendTerminalLog } from './job-logs.ts';
-import { processAlive } from './instance-access.ts';
+import { workerAlive } from '../../runtime-common/src/process-owner.ts';
 
 import { Storage } from './storage.ts';
 import { now, uuid, digest } from '../../runtime-common/src/identity.ts';
@@ -200,6 +200,8 @@ export class JobStore {
       .transaction(() => {
         const previous = this.job(id),
           job = { ...previous, ...updates, updatedAt: now() };
+        if (job.workerPid && job.workerPid !== previous.workerPid && updates.heartbeatAt === undefined)
+          job.heartbeatAt = Date.now();
         if(previous.status==='complete' && updates.status && updates.status!=='complete')return previous;
         this.store.raw
           .prepare('UPDATE jobs SET status=?,data=? WHERE id=?')
@@ -242,7 +244,7 @@ export class JobStore {
       // source process still exists. Never replay copied commands automatically.
       if (!options.restored) {
         if (job.status === 'queued' && job.managed) continue;
-        if (job.workerPid && processAlive(job.workerPid)) continue;
+        if (workerAlive(job)) continue;
       }
       const detached = { workerPid: undefined, heartbeatAt: undefined, deadlineAt: undefined };
       if (job.operation === 'media-optimize' && !job.cancelRequestedAt) {

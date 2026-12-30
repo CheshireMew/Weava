@@ -4,7 +4,7 @@ import { API_VERSION } from '../../contracts/src/index.ts';
 import { WeavaError } from '../../contracts/src/errors.ts';
 import { digest } from './identity.ts';
 import { inside } from './paths.ts';
-import { verifyProgramDependencies, type DependencySnapshot } from './program-dependencies.ts';
+import { verifyProgramDependencies, type DependencySnapshot, type DependencyCheck } from './program-dependencies.ts';
 
 export interface ProgramManifest {
   version: 1;
@@ -32,7 +32,7 @@ export const programEntries = [
 ] as const;
 
 /** Managed and legacy deployments share validation; only their required entry points differ. */
-export function verifyProgram(input: string, options: { managed?: boolean } = {}) {
+export function verifyProgram(input: string, options: { managed?: boolean } & DependencyCheck = {}) {
   const root = resolve(input),
     source = readFileSync(join(root, 'program.json'));
   const manifest = JSON.parse(source.toString('utf8').replace(/^\uFEFF/, '')) as ProgramManifest;
@@ -83,9 +83,9 @@ export function verifyProgram(input: string, options: { managed?: boolean } = {}
     !Array.isArray(manifest.dependencyLinks)
   )
     throw new WeavaError('此旧程序版本尚未固定运行依赖，请重新构建并检查后再选择。');
-  verifyProgramDependencies(root, {
+  const dependencyStamp = verifyProgramDependencies(root, {
     files: manifest.dependencyFiles,
     links: manifest.dependencyLinks,
-  });
-  return { root, manifest, manifestHash: digest(source) };
+  }, options);
+  return { root, manifest, manifestHash: digest(source), dependencyStamp };
 }

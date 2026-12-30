@@ -22,16 +22,28 @@ export function updateInstallation(root:string,edit:(value:Installation)=>void){
   try{const value=loadInstallation(root);edit(value);saveInstallation(root,value);lock.exec('COMMIT');return value;}
   catch(error){lock.exec('ROLLBACK');throw error;}finally{lock.close();}
 }
-export interface Program {root:string;manifest:any;manifestHash:string}
+export interface Program {root:string;manifest:any;manifestHash:string;dependencyStamp?:string}
 function programMetadata(root:string):Program{
   root=resolve(root);const source=readFileSync(join(root,'program.json'));
   return {root,manifest:JSON.parse(source.toString('utf8').replace(/^\uFEFF/,'')),manifestHash:hash(source)};
 }
-export function verify(root:string):Program {return verifyProgram(root,{managed:true});}
-export function programFor(installation:Installation,id?:string,verifyFiles=true):Program{
+export function verify(root:string,fresh=false):Program {return verifyProgram(root,{managed:true,fresh});}
+export function programFor(installation:Installation,id?:string,verifyFiles:boolean|'full'=true):Program{
   const key=id??installation.defaultProgramId,record=key?installation.programs[key]:undefined;
   if(!record)throw new Error('程序尚未登记，请先执行 program add。');
-  const program=verifyFiles?verify(record.root):programMetadata(record.root);if(program.manifest.id!==key||program.manifestHash!==record.manifestHash)throw new Error('已登记程序发生变化。');return program;
+  const program=verifyFiles?verifyProgram(record.root,{
+    managed:true, fresh:verifyFiles==='full', dependencyStamp:record.dependencyStamp,
+  }):programMetadata(record.root);
+  if(program.manifest.id!==key||program.manifestHash!==record.manifestHash)throw new Error('已登记程序发生变化。');
+  return program;
+}
+export function rememberVerification(home:string,program:Program){
+  if(!program.dependencyStamp)return;
+  updateInstallation(home,install=>{
+    const record=install.programs[program.manifest.id];
+    if(record?.manifestHash===program.manifestHash && resolve(record.root)===program.root)
+      record.dependencyStamp=program.dependencyStamp;
+  });
 }
 export function siteRoot(installation:Installation,selector:string){
   const found=installation.sites[selector];if(found)return found.root;
@@ -65,7 +77,6 @@ export function inspect(root:string){
     return {exists:true,schemaVersion,releaseId:state.find(r=>r.key==='release')?.value??null,entries};
   }finally{db.close();}
 }
-export function alive(pid:number){try{process.kill(pid,0);return true;}catch{return false;}}
 export function bytes(paths:string[]){return paths.filter(existsSync).reduce((n,p)=>n+statSync(p).size,0);}
 export function noDirectoryLink(path:string){let p=resolve(path);while(existsSync(p)){if(lstatSync(p).isSymbolicLink())throw new Error('操作目录不能经过目录链接：'+p);const parent=dirname(p);if(parent===p)break;p=parent;}}
 

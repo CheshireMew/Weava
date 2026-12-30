@@ -6,8 +6,49 @@ import { join } from 'node:path';
 import { writeFileSync, existsSync } from 'node:fs';
 import { Site, Analytics, SCHEMA_VERSION, assertOffline, assertServiceStopped, createBackup, restoreBackup, withInstanceMaintenance, maintenanceEnvironment } from '@weava/core';
 import {legacyStorage} from './fixtures/legacy-storage.ts';
+import Database from 'better-sqlite3';
+import { runtimePort } from '../packages/runtime-common/src/runtime-port.ts';
+import { processAlive } from '../packages/runtime-common/src/process-owner.ts';
 
 const base = join(process.env.WEAVA_TEST_OUTPUT ?? 'D:/Tools/cache/weava/tests', 'audit-lifecycle-' + Date.now());
+it('distinguishes reused PIDs from real service, job, extension and maintenance owners', () => {
+  const root = join(base, 'reused-pid'), site = new Site(root);
+  const before = Date.now() - process.uptime() * 1000 - 60000;
+  const writeRuntime = (startedAt: number) => writeFileSync(join(root, 'runtime.json'),
+    JSON.stringify({ status: 'running', pid: process.pid, startedAt: new Date(startedAt).toISOString(), port: 9001 }));
+  try {
+    writeRuntime(Date.now());
+    expect(() => assertServiceStopped(root)).toThrow(/运行/);
+    expect(runtimePort(root, 9000)).toBe(9001);
+    writeRuntime(before);
+    expect(() => assertServiceStopped(root)).not.toThrow();
+    expect(runtimePort(root, 9000)).toBe(9000);
+    const stale = site.createJob('backup', {});
+    site.updateJob(stale.id, { status: 'running', managed: true, workerPid: process.pid,
+      heartbeatAt: before, deadlineAt: before + 5000 });
+    const live = site.createJob('verify', {});
+    site.updateJob(live.id, { status: 'running', workerPid: process.pid, heartbeatAt: Date.now(), deadlineAt: Date.now()-1 });
+    site.recoverJobs();
+    expect(site.job(stale.id)).toMatchObject({ status: 'failed' });
+    expect(site.activeJobs().map(job => job.id)).toEqual([live.id]);
+    site.updateJob(live.id, { status: 'complete' });
+    site.store.setState('extension-transition', JSON.stringify({ pid: process.pid, started: before }));
+    expect(() => site.publish()).not.toThrow();
+  } finally { site.close(); }
+  const db = new Database(root + '.access.sqlite');
+  try { db.prepare("INSERT INTO leases VALUES (?, ?, 'writer')").run(before + ':old', process.pid); }
+  finally { db.close(); }
+  expect(() => withInstanceMaintenance(root, () => {})).not.toThrow();
+});
+it('recognizes a foreign process created after a stale record on the same boot', async () => {
+  const before = Date.now() - 1000;
+  const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { windowsHide: true });
+  try {
+    await once(child, 'spawn');
+    expect(processAlive(child.pid!, before)).toBe(false);
+    expect(processAlive(child.pid!, Date.now())).toBe(true);
+  } finally { child.stdin.end(); await once(child, 'exit'); }
+}, 10000);
 async function holdWriter(root: string) {
   const source = `import { Site } from './packages/core/src/site.ts';
     const site = new Site(process.argv[1]); console.log('ready');

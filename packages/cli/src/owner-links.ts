@@ -33,8 +33,8 @@ export function ownerLinkCommand(root: string, action: 'setup-link' | 'reset-lin
 export async function checkedLocalOwnerLink(root:string,mode:'initialize'|'reset',origin?:string,resetTwoFactor=false) {
   const runtimeFile=join(root,'runtime.json');
   if(existsSync(runtimeFile)) {
-    const runtime=JSON.parse(readFileSync(runtimeFile,'utf8')) as {pid:number;status:string;port:number;publicOrigin?:string};
-    if(runtime.status!=='stopped'&&processAlive(runtime.pid)) {
+    const runtime=JSON.parse(readFileSync(runtimeFile,'utf8')) as {pid:number;startedAt?:string;status:string;port:number;publicOrigin?:string};
+    if(runtime.status!=='stopped'&&processAlive(runtime.pid,runtime.startedAt)) {
       origin ??= runtime.publicOrigin;
       let supported=false;
       try{const response=await fetch('http://127.0.0.1:'+runtime.port+'/api/admin/v1/session',{signal:AbortSignal.timeout(3000)});supported=response.ok&&(await response.json() as {accountLinks?:boolean}).accountLinks===true;}catch{}

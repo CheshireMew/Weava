@@ -17,29 +17,24 @@ export function dayInZone(date: Date, zone: string) {
   }
   return formatter.format(date);
 }
+const dayBoundaries = new Map<string, string>();
 export function dayStart(day: string, zone: string) {
+  const key = zone + '/' + day;
+  const known = dayBoundaries.get(key);
+  if (known) return known;
+  // Midnight may be missing or repeated. Find the first instant of the
+  // requested civil date (or of the next date if the entire day was skipped).
   const target = Date.parse(day);
-  let instant = target;
-  const fmt = new Intl.DateTimeFormat('en-CA', {
-    timeZone: zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  });
-  for (let n = 0; n < 4; n++) {
-    const p = Object.fromEntries(
-      fmt.formatToParts(new Date(instant)).map((part) => [part.type, part.value]),
-    );
-    const local = Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}Z`);
-    const delta = target - local;
-    instant += delta;
-    if (!delta) break;
+  let lo = target - dayMs, hi = target + dayMs;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (dayInZone(new Date(mid), zone) < day) lo = mid + 1;
+    else hi = mid;
   }
-  return new Date(instant).toISOString();
+  const result = new Date(lo).toISOString();
+  if (dayBoundaries.size >= 4096) dayBoundaries.delete(dayBoundaries.keys().next().value!);
+  dayBoundaries.set(key, result);
+  return result;
 }
 export const validDay = (v: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(v) &&

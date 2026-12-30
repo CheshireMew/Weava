@@ -1,8 +1,10 @@
 import Database from 'better-sqlite3';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { processAlive, workerAlive } from '../../runtime-common/src/process-owner.ts';
+export { processAlive } from '../../runtime-common/src/process-owner.ts';
+import { dirname, join } from 'node:path';
 import { WeavaError } from '../../contracts/src/errors.ts';
 import { canonicalPath as canonical } from './paths.ts';
 
@@ -21,15 +23,15 @@ function coordinator(root: string) {
   db.exec("CREATE TABLE IF NOT EXISTS leases(id TEXT PRIMARY KEY,pid INTEGER NOT NULL,role TEXT NOT NULL CHECK(role IN ('writer','maintenance')))");
   return db;
 }
-export function processAlive(pid: number) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try { process.kill(pid, 0); return true; }
-  catch (error: any) { return error.code !== 'ESRCH'; }
-}
-function active(db: Database.Database) {
+// Preserve the three-column table shared with older programs. Lease IDs are
+// opaque tokens. For old UUIDs the last database write is an upper bound.
+const leaseId = () => Date.now() + ':' + randomUUID();
+function active(db: Database.Database, maintenanceOnly = false) {
   const rows = db.prepare('SELECT id,pid,role FROM leases').all() as LeaseRow[];
   return rows.filter((row) => {
-    if (processAlive(row.pid)) return true;
+    const at = row.id.includes(':') ? Number(row.id.split(':')[0]) : statSync(db.name).mtimeMs;
+    if (maintenanceOnly && row.role === 'writer' && row.id.includes(':') && processAlive(row.pid)) return false;
+    if (processAlive(row.pid, at)) return true;
     db.prepare('DELETE FROM leases WHERE id=?').run(row.id);
     return false;
   });
@@ -47,10 +49,10 @@ function delegated(root: string) {
   return undefined;
 }
 export function acquireInstanceWriter(root: string): InstanceWriter {
-  const id = randomUUID(), db = coordinator(root), permit = delegated(root);
+  const id = leaseId(), db = coordinator(root), permit = delegated(root);
   try {
     db.transaction(() => {
-      const maintenance = active(db).find((row) => row.role === 'maintenance');
+      const maintenance = active(db, true).find((row) => row.role === 'maintenance');
       if(!permit && existsSync(pendingImport(root)))throw new WeavaError('迁移曾中断，请先重新执行原迁移以恢复文件。',409);
       if (maintenance && maintenance.id !== permit?.id) throw new WeavaError('站点正在离线维护，请等待维护结束后重试。', 409);
       db.prepare("INSERT INTO leases VALUES(?,?,'writer')").run(id, process.pid);
@@ -64,7 +66,7 @@ export function assertServiceStopped(root: string) {
   const file = join(root, 'runtime.json');
   if (!existsSync(file)) return;
   const runtime = JSON.parse(readFileSync(file, 'utf8'));
-  if (runtime.status !== 'stopped' && processAlive(runtime.pid)) throw new WeavaError('站点服务仍在运行，请先停止服务。', 409);
+  if (runtime.status !== 'stopped' && processAlive(runtime.pid, runtime.startedAt)) throw new WeavaError('站点服务仍在运行，请先停止服务。', 409);
 }
 function assertLegacyWorkersStopped(root: string) {
   const file = join(root, 'weava.sqlite');
@@ -74,7 +76,7 @@ function assertLegacyWorkersStopped(root: string) {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").get()) return;
     for (const row of db.prepare("SELECT data FROM jobs WHERE status IN ('queued','running')").iterate() as Iterable<{ data: string }>) {
       const job = JSON.parse(row.data);
-      if (processAlive(job.workerPid)) throw new WeavaError('站点任务仍在写入，请等待任务结束后进行离线维护。', 409);
+      if (workerAlive(job)) throw new WeavaError('站点任务仍在写入，请等待任务结束后进行离线维护。', 409);
     }
   } finally { db.close(); }
 }
@@ -95,7 +97,7 @@ export function withInstanceMaintenance<T>(root: string, action: () => T, owner?
   const key = canonical(root), existing = context.getStore();
   if (existing?.root === key) return action();
   assertServiceStopped(root); assertLegacyWorkersStopped(root);
-  const inherited = delegated(root), id = inherited?.id ?? randomUUID(), db = coordinator(root);
+  const inherited = delegated(root), id = inherited?.id ?? leaseId(), db = coordinator(root);
   try {
     db.transaction(() => {
       const rows = active(db);

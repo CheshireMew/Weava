@@ -1,6 +1,7 @@
 import { programCommand } from '../../runtime-common/src/program-command.ts';
+import { processAlive } from '../../runtime-common/src/process-owner.ts';
 import {spawn} from 'node:child_process';
-import {existsSync,mkdirSync,copyFileSync,readFileSync,writeFileSync,statSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readdirSync,renameSync,rmSync,copyFileSync,readFileSync,writeFileSync,statSync} from 'node:fs';
 import {join,resolve,dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
@@ -32,20 +33,57 @@ export function run(program:Program,node:string,entry:string,args:string[],env:R
 export function selection(installationRoot:string,p:Program,siteBuildId?:string,siteBuildHash?:string,previous?:string){const prior=previous&&existsSync(join(previous,'program.json'))?json(join(previous,'program.json')):null;const assetProgramIds=prior?.version===2?[...new Set([prior.programId,...(prior.assetProgramIds??[])])].filter(id=>id!==p.manifest.id):undefined;return deploymentSchema.parse({version:2,programId:p.manifest.id,manifestHash:p.manifestHash,siteBuildId,siteBuildHash,installationRoot,assetProgramIds,selectedAt:new Date().toISOString()});}
 export async function createSite(home:string,id:string,options:{path?:string;port:number;template:string;theme?:string;program?:string;domain?:string}){
   const template=starterSchema.parse(options.template),theme=builtInThemeSchema.parse(options.theme??'weava');
-  const install=loadInstallation(home),p=programFor(install,options.program),root=resolve(options.path??join(install.sitesRoot,id));
+  const install=loadInstallation(home),root=resolve(options.path??join(install.sitesRoot,id));
   if(install.sites[id]||existsSync(join(root,'site.json'))||existsSync(join(root,'weava.sqlite')))throw new Error('网站已经存在，不能使用模板覆盖。');
-  noDirectoryLink(dirname(root));
   const value=siteDescriptorSchema.parse({version:2,id,port:options.port,features:starterFeatures(template),template});
+  const domain=options.domain??'http://127.0.0.1:'+value.port;
+  if(!URL.canParse(domain)||!['http:','https:'].includes(new URL(domain).protocol))throw new Error('网站域名无效，请填写完整的 HTTP 或 HTTPS 地址。');
   if(Object.values(install.sites).some(r=>canonical(r.root)===canonical(root)))throw new Error('目录已属于其他网站。');
-  mkdirSync(root,{recursive:true});atomic(join(root,'site.json'),value);atomic(join(root,'program.json'),selection(home,p));
-  await run(p,install.node,'site-maintenance.mjs',['init',root,theme,options.domain??'http://127.0.0.1:'+value.port]);
-  if(options.template==='blank'){
+  const p=programFor(install,options.program);
+  mkdirSync(dirname(root),{recursive:true});
+  noDirectoryLink(existsSync(root)?root:dirname(root));
+  // Keep the maintenance database and its sibling access lock inside the
+  // private workspace. No partial database is exposed at the requested path.
+  const work=mkdtempSync(join(dirname(root),'.weava-create-')),staged=join(work,'site');
+  try {
+    mkdirSync(staged);
+    atomic(join(staged,'site.json'),value);
+    atomic(join(staged,'program.json'),selection(home,p));
+    await run(p,install.node,'site-maintenance.mjs',['init',staged,theme,domain]);
+    if(options.template==='blank')writeBlankStarter(staged,p);
+    writeLauncher(home,staged);
+    const moved:string[]=[];
+    try {
+      updateInstallation(home,current=>{
+        if(current.sites[id]||Object.values(current.sites).some(s=>canonical(s.root)===canonical(root)))
+          throw new Error('网站编号或目录已在创建期间登记。');
+        const record=current.programs[p.manifest.id];
+        if(record?.manifestHash!==p.manifestHash||resolve(record.root)!==p.root)throw new Error('所选程序已变化，请重新创建。');
+        record.dependencyStamp=p.dependencyStamp;
+        noDirectoryLink(existsSync(root)?root:dirname(root));
+        // New targets can be installed with a single rename. In an existing
+        // directory keep unrelated files and never replace a conflicting path.
+        const names=existsSync(root)?readdirSync(staged):[''];
+        if(names.some(name=>existsSync(join(root,name))))throw new Error('网站目录已有同名文件，不能覆盖。');
+        for(const name of names){
+          renameSync(join(staged,name),join(root,name));
+          moved.push(name);
+        }
+        current.sites[id]={root,autostart:false};
+      });
+    } catch(error) {
+      for(const name of moved.reverse())renameSync(join(root,name),join(staged,name));
+      throw error;
+    }
+    return {id,root,port:value.port,programId:p.manifest.id};
+  } finally {
+    rmSync(work,{recursive:true,force:true,maxRetries:3});
+  }
+}
+function writeBlankStarter(root:string,p:Program){
     const custom=join(root,'custom');mkdirSync(join(custom,'src/pages'),{recursive:true});
     writeFileSync(join(custom,'src/pages/index.astro'),'---\nimport {getWebsite} from "@weava/site";\nconst website=getWebsite();\n---\n<html lang="zh-CN"><meta charset="utf-8"><title>{website.settings.name}</title><main><h1>{website.settings.name}</h1></main></html>\n');
     atomic(join(custom,'tsconfig.json'),{compilerOptions:{target:'ES2023',module:'ESNext',moduleResolution:'Bundler',jsx:'react-jsx',strict:true,paths:{'@weava/site':[join(p.root,'runtime/site-public.d.ts')]}}});
-  }
-  updateInstallation(home,value=>{if(value.sites[id])throw new Error('网站编号已在创建期间登记。');value.sites[id]={root,autostart:false};});writeLauncher(home,root);
-  return {id,root,port:value.port,programId:p.manifest.id};
 }
 export function writeLauncher(home:string,root:string){
   const command=join(home,'weava.cmd').replaceAll('%','%%');
@@ -109,7 +147,7 @@ const p=programFor(install,programId),before=inspect(root);
   }
   const adoption=install.sites[id]?undefined:randomUUID();
   const runtime=existsSync(join(root,'runtime.json'))?json(join(root,'runtime.json')):null;
-  if(runtime?.status!=='stopped'&&runtime?.pid){try{process.kill(runtime.pid,0);throw new Error('请先停止旧站点进程。');}catch(e:any){if(e.code!=='ESRCH')throw e;}}
+  if(runtime?.status!=='stopped'&&runtime?.pid&&processAlive(runtime.pid,runtime.startedAt))throw new Error('请先停止旧站点进程。');
   return withLease(home,root,p,async()=>{
   if(prepared&&siteStamp(root)!==prepared.stamp)throw new Error('准备期间网站数据已变化，已取消切换，请重新检查。');
   const journal=join(root,'.weava-update.json');
@@ -129,6 +167,9 @@ atomic(journal,{...record,status:'prepared'});
     writeLauncher(home,root);
 updateInstallation(home,value=>{
   assertSiteIdentity(value,root,id,!adoption);
+  const registered=value.programs[p.manifest.id];
+  if(registered?.manifestHash!==p.manifestHash||resolve(registered.root)!==p.root)throw new Error('所选程序已变化，请重新检查。');
+  registered.dependencyStamp=p.dependencyStamp;
   if(adoption){
     if(value.sites[id])throw new Error('网站编号已在接管期间登记。');
     value.sites[id]={root,autostart:false,adoption};

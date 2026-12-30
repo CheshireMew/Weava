@@ -7,6 +7,33 @@ const root = (process.env.WEAVA_TEST_OUTPUT ?? 'D:/Tools/cache/weava/tests') + '
 const create = () => { const site = new Site(root + '/' + sequence++); sites.push(site); return site; };
 const entry = (id: string, extra = {}) => entrySchema.parse({ id, kind: 'page', title: id, path: '/' + id + '/', ...extra });
 afterEach(() => sites.splice(0).forEach((site) => site.close()));
+it('keeps withdrawn articles offline across full releases and preserves edits made after review', async () => {
+  const site = create();
+  const old = site.saveEntry(entry('old', { status: 'published' }), null);
+  const draft = site.saveEntry(entry('draft'), null);
+  site.publish({ ids: [old.id, draft.id] });
+  const plan = savePublicationPlan(site, {
+    id: 'take-down', name: '撤下',
+    actions: [old, draft].map(({ id, revision }) => ({ id, revision, action: 'withdraw' as const })),
+  }, null);
+  const reviewed = reviewPublicationPlan(site, plan.id, plan.revision);
+  const edit = site.saveEntry({ ...old.value, title: '保留新稿' }, old.revision);
+  await runPublicationPlan(site, plan.id, plan.revision, async () => {}, reviewed.review.options);
+  const saved = site.store.get('entry', old.id)!;
+  expect(saved.value).toMatchObject({ status: 'draft', title: '保留新稿' });
+  expect(saved.revision).toBeGreaterThan(edit.revision);
+  expect(site.store.get('entry', draft.id)!.revision).toBe(draft.revision);
+  expect(site.publish({ scope: 'all' }).entries).toEqual([]);
+  expect(site.publish({ ids: [old.id] }).entries).toMatchObject([{ title: '保留新稿' }]);
+});
+it('rolls back changes to the working copy when a withdrawal fails to commit', () => {
+  const site = create(), old = site.saveEntry(entry('old', { status: 'published' }), null);
+  const live = site.publish();
+  expect(() => site.publish({ ids: [], withdrawIds: [old.id], failAt: 'commit' })).toThrow(/提交失败/);
+  expect(site.store.get('entry', old.id)!.revision).toBe(old.revision);
+  expect(site.release()!.id).toBe(live.id);
+  expect(site.withdraw(old.id, old.revision, true).value.status).toBe('archived');
+});
 it('publishes frozen revisions and withdraws in one plan without adopting later drafts', async () => {
   const site = create(), old = site.saveEntry(entry('old'), null), a = site.saveEntry(entry('a'), null), b = site.saveEntry(entry('b'), null);
   site.publish({ ids: [old.id] });

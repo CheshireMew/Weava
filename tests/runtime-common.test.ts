@@ -1,8 +1,9 @@
 import {equalJson,stableJson} from '../packages/runtime-common/src/json.ts';
 import {mediaKind,isUploadFormat,mediaUploadMaxBytes} from '@weava/contracts';
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import fs, { mkdirSync, writeFileSync, readFileSync, statSync, utimesSync, renameSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join, resolve } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { API_VERSION } from '@weava/contracts';
 import { digest } from '../packages/runtime-common/src/identity.ts';
 import { atomicJson } from '../packages/runtime-common/src/files.ts';
@@ -19,7 +20,53 @@ import {escapeHtml} from '../packages/runtime-common/src/html.ts';
 import {escapeWritingHtml} from '../packages/runtime-common/src/writing-format.ts';
 import {escape as escapeDocument} from '../packages/core/src/documents.ts';
 import {escape as escapeExtension} from '../packages/crypto-extension/src/html.ts';
-import { loadInstallation, programFor } from '../packages/manager/src/state.ts';
+import { loadInstallation, programFor, rememberVerification } from '../packages/manager/src/state.ts';
+
+it('reuses verified dependencies and still reads every dependency for an explicit full check', () => {
+  const home = join(process.env.WEAVA_TEST_OUTPUT ?? 'D:/Tools/cache/weava/tests', 'cached-' + crypto.randomUUID());
+  const program = fixtureProgram(home);
+  const reads = vi.spyOn(fs, 'readFileSync');
+  syncBuiltinESMExports();
+  const dependencyReads = () => reads.mock.calls.filter(([path]) => String(path).includes(join(program.root, 'node_modules'))).length;
+  try {
+    const verified = programFor(loadInstallation(home));
+    expect(dependencyReads()).toBe(program.manifest.dependencyFiles.length);
+    reads.mockClear();
+    programFor(loadInstallation(home));
+    expect(dependencyReads()).toBe(0);
+    rememberVerification(home, verified);
+    const stored = loadInstallation(home);
+    expect(stored.programs[program.manifest.id].dependencyStamp).toEqual(expect.any(String));
+    programFor(stored, undefined, 'full');
+    expect(dependencyReads()).toBe(program.manifest.dependencyFiles.length);
+    reads.mockClear();
+    programFor(stored);
+    expect(dependencyReads()).toBe(0);
+    writeFileSync(join(program.root, 'node_modules/fixture-value/index.mjs'), 'changed');
+    expect(() => programFor(stored)).toThrow(/依赖/);
+  } finally {
+    reads.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
+
+it('invalidates verified dependencies on same-size edits, renames and extra files', () => {
+  const home = join(process.env.WEAVA_TEST_OUTPUT ?? 'D:/Tools/cache/weava/tests', 'modified-' + crypto.randomUUID());
+  const program = fixtureProgram(home), install = loadInstallation(home);
+  const file = join(program.root, 'node_modules/fixture-value/index.mjs');
+  const original = readFileSync(file, 'utf8'), before = statSync(file);
+  expect(programFor(install).manifest.id).toBe(program.manifest.id);
+  expect(programFor(install).manifest.id).toBe(program.manifest.id);
+  writeFileSync(file, original.replace('Shared', 'Edited'));
+  utimesSync(file, before.atime, before.mtime);
+  expect(() => programFor(install)).toThrow(/依赖/);
+  writeFileSync(file, original);
+  expect(() => programFor(install, undefined, 'full')).not.toThrow();
+  renameSync(file, file + '.old');
+  expect(() => programFor(install)).toThrow(/依赖/);
+  writeFileSync(file, original);
+  expect(() => programFor(install)).toThrow(/依赖/);
+});
 
 it('shares HTML escaping across writing, public documents and optional extensions',()=>{
   for(const value of [null,undefined,42,'<&>"\'']){

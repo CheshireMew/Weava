@@ -32,6 +32,7 @@ export function installManager(
     value.programs[p.manifest.id] = {
       root: p.root,
       manifestHash: p.manifestHash,
+      dependencyStamp: p.dependencyStamp,
     };
     value.defaultProgramId = p.manifest.id;
   });

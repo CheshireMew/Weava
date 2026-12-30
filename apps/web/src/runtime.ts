@@ -1,7 +1,7 @@
 import { Site } from '@weava/core/site';
 import { Analytics } from '@weava/core/analytics';
 import { Engagement } from '@weava/core/engagement';
-import { atomicJson, now } from '@weava/core/runtime';
+import { atomicJson, now, processAlive } from '@weava/core/runtime';
 import { extension } from '@weava/core/extensions';
 import { JobRunner, TaskResults } from '@weava/core/operations';
 import {join,resolve} from 'node:path';
@@ -18,8 +18,8 @@ import type {Release} from '@weava/contracts';
 const root=resolve(process.env.WEAVA_SITE??resolve(process.env.WEAVA_FRAMEWORK??process.cwd(),'../WeavaSites/demo'));
 const runtimeFile=join(root,'runtime.json');
 if(existsSync(runtimeFile)){
- const old=JSON.parse(readFileSync(runtimeFile,'utf8'));let alive=false;
- if(old.status!=='stopped'&&old.pid!==process.pid){try{process.kill(old.pid,0);alive=true;}catch{}if(alive)throw new Error('这个站点已经由另一个进程运行。');}
+ const old=JSON.parse(readFileSync(runtimeFile,'utf8'));
+ if(old.status!=='stopped'&&old.pid!==process.pid&&processAlive(old.pid,old.startedAt))throw new Error('这个站点已经由另一个进程运行。');
 }
 export const site=new Site(root);
 recoverMediaDeletions(site);

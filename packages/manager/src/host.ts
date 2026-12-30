@@ -101,5 +101,5 @@ export async function serveHost(home: string, autostart = true) {
   process.on('SIGINT', stopOnSignal);
   process.on('SIGTERM', stopOnSignal);
   for (const [id, site] of Object.entries(install.sites))
-    if (autostart && site.autostart) void sites.start(id).catch((e) => log(id, String(e) + '\n'));
+    if (autostart && site.autostart) void sites.autostart(id).catch((e) => log(id, String(e) + '\n'));
 }

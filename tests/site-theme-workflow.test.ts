@@ -14,6 +14,7 @@ import {pageMetadata} from '../packages/core/src/seo.ts';
 import {prepareLibraryPage} from '../apps/web/src/themes/library-page.ts';
 import {createSite} from '../packages/manager/src/operations.ts';
 import {fixtureProgram} from './fixtures/managed-program.ts';
+import {loadInstallation, updateInstallation} from '../packages/manager/src/state.ts';
 
 const themes=['weava','newsletter','library'] as const;
 const output=process.env.WEAVA_TEST_OUTPUT??'E:/Code/Weava/.runs/site-theme-20261216/unit';
@@ -26,6 +27,28 @@ function fresh(template:typeof starters[number],theme:string){
 const pageUrl=(path:string)=>new URL(path,'https://example.test');
 
 describe('fresh sites and shared theme workflows',()=>{
+ it('lets a failed creation retry at the same path without replacing existing files',async()=>{
+   const home=join(output,'retry-'+randomUUID()),root=join(home,'sites','blog');
+   fixtureProgram(home);
+   const config={port:4450,template:'blog',domain:'https://example.test'};
+   await expect(createSite(home,'blog',{...config,domain:'wrong domain'})).rejects.toThrow(/域名/);
+   expect(existsSync(root)).toBe(false);
+   mkdirSync(root,{recursive:true});
+   writeFileSync(join(root,'notes.txt'),'keep');
+   updateInstallation(home,i=>{i.node=join(home,'missing-node');});
+   await expect(createSite(home,'blog',config)).rejects.toThrow();
+   expect(readdirSync(root)).toEqual(['notes.txt']);
+   expect(readdirSync(join(home,'sites'))).toEqual(['blog']);
+   expect(loadInstallation(home).sites).toEqual({});
+   updateInstallation(home,i=>{i.node=process.execPath;});
+   const results=await Promise.allSettled([createSite(home,'blog',config),createSite(home,'blog',config)]);
+   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+   expect(loadInstallation(home).sites.blog.root).toBe(root);
+   expect(readFileSync(join(root,'notes.txt'),'utf8')).toBe('keep');
+   const site=new Site(root);
+   try{expect(site.settings().value.domain).toBe(config.domain);}
+   finally{site.close();}
+ },30000);
  for(const starter of starters)for(const theme of themes)it(`creates ${starter} with ${theme} and retains authored data when switching themes`,()=>{
   const site=fresh(starter,theme);
   try{

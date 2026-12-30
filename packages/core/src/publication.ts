@@ -298,6 +298,14 @@ export function commitPublication(
       guard?.();
       if(applicationFor(site.store,options)) clearApplication(site.store);
       writeReleaseStorage(site.store.raw, storage);
+      // Full publications include unpublished rows still marked "published".
+      // Demote only that flag on the latest working copy, never restore the
+      // historical revision pinned by a plan or overwrite a newer edit.
+      for (const id of options.withdrawIds ?? []) {
+        const row = site.store.get('entry', id);
+        if (row?.value.status === 'published')
+          site.store.put('entry', id, { ...row.value, status: 'draft', updatedAt: now() }, row.revision, '撤下');
+      }
       if (options.failAt === 'commit') throw new WeavaError('测试：发布提交失败。');
       site.store.setState('release', release.id);
       complete?.(release);

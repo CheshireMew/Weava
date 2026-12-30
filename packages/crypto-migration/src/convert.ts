@@ -1,4 +1,5 @@
 import { Site } from '@weava/core/site';
+import { assertServiceStopped } from '@weava/core/maintenance';
 import { extension } from '@weava/core/extensions';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, cpSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -23,17 +24,7 @@ export async function convertCryptoSite(
     throw new Error('目标已有数据库；仅明确 --apply 时修改已有站点。');
   if (source === target && !apply)
     throw new Error('原站迁移需要 --apply，且必须先通过管理入口停站。');
-  if (source === target && existsSync(join(target, 'runtime.json'))) {
-    const state = JSON.parse(readFileSync(join(target, 'runtime.json'), 'utf8'));
-    if (state.status === 'running') {
-      try {
-        process.kill(state.pid, 0);
-        throw new Error('请先通过 site stop 停站。');
-      } catch (error: any) {
-        if (error.code !== 'ESRCH') throw error;
-      }
-    }
-  }
+  if (source === target) assertServiceStopped(target);
   const input = new Database(join(source, 'weava.sqlite'), { readonly: true, fileMustExist: true });
   const rows = (scope: string) =>
     input

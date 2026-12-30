@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { processAlive } from './process-owner.ts';
 
 /** A port override belongs to the live process, never to a stopped deployment. */
 export function runtimePort(root: string, configured: number) {
@@ -15,10 +16,5 @@ export function runtimePort(root: string, configured: number) {
     runtime.port > 65535
   )
     return configured;
-  try {
-    process.kill(runtime.pid, 0);
-  } catch (error: any) {
-    if (error.code !== 'EPERM') return configured;
-  }
-  return runtime.port as number;
+  return processAlive(runtime.pid, runtime.startedAt) ? runtime.port as number : configured;
 }

@@ -4,6 +4,7 @@ import { assertContentBlocks } from './content-validation.ts';
 import { layouts } from './layouts.ts';
 import { RetryablePublicationConflict, type PublicationSite } from './publication-context.ts';
 import { publicationInput, type PublicationInput } from './publication-inputs.ts';
+import { processAlive } from '../../runtime-common/src/process-owner.ts';
 export function publicationSnapshot(site: PublicationSite, options: PublishOptions) {
   const application = applicationFor(site.store, options);
   const inputs: PublicationInput[] = [];
@@ -13,8 +14,8 @@ export function publicationSnapshot(site: PublicationSite, options: PublishOptio
   if (transition) {
     let alive = false;
     try {
-      process.kill(JSON.parse(transition).pid, 0);
-      alive = true;
+      const { pid, started } = JSON.parse(transition);
+      alive = processAlive(pid, started);
     } catch {}
     if (alive) throw new RetryablePublicationConflict('扩展正在切换，请稍后重新发布。');
   }

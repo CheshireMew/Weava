@@ -91,11 +91,11 @@ export class SiteReleases {
         const row = this.site.store.get('entry', id);
         if (!row || row.revision !== revision) throw new WeavaError('内容已变化，请重新载入。', 409);
         const options = reviewed === undefined ? this.site.withdrawalOptions(id, revision) : reviewed;
-        if (options) this.site.publish(options);
         const saved = this.site.saveEntry(
           { ...row.value, status: archive ? 'archived' : 'draft' },
           revision,
         );
+        if (options) this.site.publish(options);
         return saved;
       })
       .immediate();

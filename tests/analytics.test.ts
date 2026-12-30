@@ -178,6 +178,22 @@ describe('complete analytics', () => {
       a.close();
     }
   });
+  it('counts views once at a missing midnight and selects the first repeated midnight', () => {
+    const a = fixture('midnight');
+    try {
+      historical(a, 'before', '/one/', '2026-09-06T03:30:00.000Z');
+      historical(a, 'after', '/two/', '2026-09-06T04:00:00.000Z');
+      const zone = 'America/Santiago';
+      expect(dayStart('2026-09-06', zone)).toBe('2026-09-06T04:00:00.000Z');
+      const report = a.report(new URLSearchParams({ start: '2026-09-06', end: '2026-09-06' }), zone);
+      expect(report).toMatchObject({ views: 1, previous: { views: 1 } });
+      expect(report.pages.map((page) => page.path)).toEqual(['/two/']);
+      expect(dayStart('2026-11-01', 'America/Havana')).toBe('2026-11-01T04:00:00.000Z');
+      expect(dayStart('2011-12-30', 'Pacific/Apia')).toBe(dayStart('2011-12-31', 'Pacific/Apia'));
+    } finally {
+      a.close();
+    }
+  });
   it('handles dense dates, comparison, timezone boundaries and sessions crossing the range', () => {
     const a = fixture('dates');
     try {

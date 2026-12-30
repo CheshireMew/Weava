@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { loadInstallation, selected, descriptor, inspect, json, alive } from './state.ts';
+import { loadInstallation, selected, descriptor, inspect, json, rememberVerification } from './state.ts';
+import { processAlive } from '../../runtime-common/src/process-owner.ts';
 export interface ServerOptions {
   origin: string;
   backupRoot: string;
@@ -49,8 +50,10 @@ export function prepareLaunch(
   if (database.schemaVersion !== program.manifest.schemaVersion)
     throw new Error('网站数据库与所选程序不兼容，请执行 site update。');
   const oldRuntime = existsSync(join(root, 'runtime.json')) ? json(join(root, 'runtime.json')) : null;
-  if (oldRuntime?.status !== 'stopped' && oldRuntime?.pid && alive(oldRuntime.pid))
+  if (oldRuntime?.status !== 'stopped' && oldRuntime?.pid && processAlive(oldRuntime.pid, oldRuntime.startedAt))
     throw new Error('站点已有未受本托管器管理的进程，拒绝重复启动。');
+  if (program.dependencyStamp !== config.programs[program.manifest.id].dependencyStamp)
+    rememberVerification(home, program);
   return {
     root,
     programId: program.manifest.id,
